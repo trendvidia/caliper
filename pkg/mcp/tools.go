@@ -704,20 +704,26 @@ infallible block, severity overrides, and rule enable/disable list apply.
 
 var findRaceConditionTool = mcpsdk.Tool{
 	Name: "find_race_condition",
-	Description: `Find potential data races where shared variables are accessed from
-goroutines without proper synchronization.
+	Description: `Find variables that a go func() closure shares with the function that
+starts it, where one side writes and nothing orders the two.
 
 WHAT IT CATCHES:
-  - Variable modified in main goroutine and read/written in go func() closure
-  - Classic loop variable capture: go func() { use(i) }() in a for loop
-  - Map accessed concurrently without sync.RWMutex
-  - Shared struct fields modified without mutex protection
+  - Variable, map or struct field used in a go func() closure and again
+    after it in the same function, with at least one write
+  - Loop variable captured by go func(), in modules before Go 1.22
 
-This performs static analysis — for runtime detection, use 'go test -race'.
-Static analysis can find races that tests don't cover.
+WHAT IT DOES NOT CATCH:
+  - A struct field locked in one method and used without the lock in another
+  - A goroutine started on a named function or method: go w.run()
+  - Goroutines that race only with each other, such as ones started in a loop
+  - Package-level variables
+  - A map, slice or pointer returned from under its lock
 
-USE THIS TOOL WHEN: reviewing concurrent code, investigating intermittent
-bugs, or auditing goroutine safety.
+So zero findings does not mean the code is free of races. Run
+'go test -race' as well: it catches any of these that the tests exercise.
+
+USE THIS TOOL WHEN: reviewing code that starts goroutines with go func(),
+including paths the tests don't reach.
 
 Respects .caliper.pxf walking up from the analysis path; the project's
 infallible block, severity overrides, and rule enable/disable list apply.

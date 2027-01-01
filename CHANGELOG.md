@@ -5,6 +5,14 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ## Unreleased
 
+### Fixed
+
+- **`find_race_condition` says what it covers** (#52). Its description
+  claimed races it never looked for, such as a struct field locked in one
+  method and not in another. It now lists what it catches and what it does
+  not, and an answer with no findings carries a `note` saying that this is
+  not proof of no races. What the check finds is unchanged.
+
 ## v1.7.0 — 2026-10-18
 
 ### Added
