@@ -421,17 +421,24 @@ func (b *builder) buildSwitch(current *Block, s *ast.SwitchStmt, exit *Block) *B
 	b.addEdge(current, head)
 
 	join := b.newBlock(BlockNormal)
-	hasDefault := false
+	// Its edge goes last, so that with one case the first edge is the one on
+	// which the condition holds, as for an if.
+	var defaultBlock *Block
 
 	// Switch supports break (exits to join), not continue.
 	b.pushLoop(nil, join, b.currentLabel())
 	for _, cc := range s.Body.List {
 		clause := cc.(*ast.CaseClause)
-		if clause.List == nil {
-			hasDefault = true
+		// The conditions are evaluated in the head, until one holds.
+		for _, e := range clause.List {
+			head.Nodes = append(head.Nodes, e)
 		}
 		caseBlock := b.newBlock(BlockNormal)
-		b.addEdge(head, caseBlock)
+		if clause.List == nil {
+			defaultBlock = caseBlock
+		} else {
+			b.addEdge(head, caseBlock)
+		}
 		caseEnd := b.buildStmtList(caseBlock, clause.Body, exit)
 		if caseEnd != nil {
 			b.addEdge(caseEnd, join)
@@ -439,7 +446,9 @@ func (b *builder) buildSwitch(current *Block, s *ast.SwitchStmt, exit *Block) *B
 	}
 	b.popLoop()
 
-	if !hasDefault {
+	if defaultBlock != nil {
+		b.addEdge(head, defaultBlock)
+	} else {
 		b.addEdge(head, join) // implicit default: fall through
 	}
 
@@ -458,6 +467,7 @@ func (b *builder) buildTypeSwitch(current *Block, s *ast.TypeSwitchStmt, exit *B
 	}
 
 	head := b.newBlock(BlockBranch)
+	head.Nodes = append(head.Nodes, typeSwitchOperand(s))
 	b.addEdge(current, head)
 
 	join := b.newBlock(BlockNormal)
@@ -486,6 +496,18 @@ func (b *builder) buildTypeSwitch(current *Block, s *ast.TypeSwitchStmt, exit *B
 		return nil
 	}
 	return join
+}
+
+// typeSwitchOperand returns the x of "switch x.(type)" and "switch y := x.(type)".
+func typeSwitchOperand(s *ast.TypeSwitchStmt) ast.Expr {
+	var e ast.Expr
+	switch a := s.Assign.(type) {
+	case *ast.ExprStmt:
+		e = a.X
+	case *ast.AssignStmt:
+		e = a.Rhs[0]
+	}
+	return e.(*ast.TypeAssertExpr).X
 }
 
 func (b *builder) buildSelect(current *Block, s *ast.SelectStmt, exit *Block) *Block {

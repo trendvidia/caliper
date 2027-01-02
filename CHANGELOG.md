@@ -37,6 +37,14 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Fixed
 
+- **`find_nil_deref` finds a use directly after the call** (#105), as in
+  `resp, err := http.Get(u); defer resp.Body.Close()`, and an error that a later
+  call overwrote before it was checked. It no longer reports a value whose error
+  goes to a helper such as `fatal(err)`, a type switch, `v, ok := x.(T)`, or
+  `v, _ := f()`, which `find_error_swallow` reports.
+- **`find_context_misuse` no longer reports a comparison** with
+  `context.Background()` (#106). It finds a call wherever it is, such as in a
+  type assertion, and each one in a function.
 - **`find_resource_leak` no longer reports correct code** (#103). It reported
   the return after a failed `os.Open`, a resource that is returned, stored or
   passed on, and a `Close` in a condition. `add_missing_cleanup` uses this

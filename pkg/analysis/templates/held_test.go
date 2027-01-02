@@ -129,6 +129,27 @@ func casesLeakFirst(name string, b bool) error {
 	return f.Close()
 }
 
+func defaultFirst(name string) error {
+	f, err := os.Open(name)
+	switch {
+	default:
+		return f.Close()
+	case err != nil:
+		return err
+	}
+}
+
+func defaultFirstLeak(name string) error {
+	f, err := os.Open(name) // want
+	switch {
+	default:
+		_ = f
+		return nil
+	case err != nil:
+		return err
+	}
+}
+
 func not(name string) error {
 	f, err := os.Open(name)
 	if !(err == nil) {
