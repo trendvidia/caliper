@@ -77,7 +77,7 @@ or structural idioms across a codebase. For control-flow properties
 			},
 			"type_constraints": map[string]any{
 				"type":                 "object",
-				"description":          "Map of metavariable name → Go type string. Only matches where the metavariable has the specified type. Example: {\"x\": \"*os.File\", \"err\": \"error\"}",
+				"description":          "Map of metavariable name → Go type. Only matches where the metavariable has that type. A package goes by its name or import path, or is left out. T also matches *T, and error each type that implements it. Example: {\"x\": \"*os.File\", \"err\": \"error\"}",
 				"additionalProperties": map[string]any{"type": "string"},
 			},
 			"name_constraints": map[string]any{
@@ -514,6 +514,7 @@ refactoring that involves changing how functions are called.`,
 						},
 						"type_constraints": map[string]any{
 							"type":                 "object",
+							"description":          "Type constraints on metavariables of old (same as find_pattern). Code that an earlier rule wrote has no types and does not match.",
 							"additionalProperties": map[string]any{"type": "string"},
 						},
 					},

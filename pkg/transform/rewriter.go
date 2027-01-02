@@ -75,6 +75,17 @@ func NewRewriter(engine *analysis.Engine, matchPat, replacePat string) (*Rewrite
 	}, nil
 }
 
+// ConstrainTypes limits the matches to those whose metavariables have the given
+// types; see [patterns.Pattern.ConstrainTypes].
+func (rw *Rewriter) ConstrainTypes(types map[string]string) error {
+	match, err := rw.match.ConstrainTypes(types)
+	if err != nil {
+		return err
+	}
+	rw.match = match
+	return nil
+}
+
 // Preview shows what would change without applying.
 func (rw *Rewriter) Preview() (*Result, error) {
 	return rw.run(true)
@@ -466,6 +477,9 @@ func (am *APIMigration) run(preview bool) (*Result, error) {
 	for _, rule := range am.Rules {
 		rw, err := NewRewriter(am.engine, rule.Old, rule.New)
 		if err != nil {
+			return nil, fmt.Errorf("rule %q → %q: %w", rule.Old, rule.New, err)
+		}
+		if err := rw.ConstrainTypes(rule.TypeConstraints); err != nil {
 			return nil, fmt.Errorf("rule %q → %q: %w", rule.Old, rule.New, err)
 		}
 		rw.InFile = am.InFile

@@ -50,20 +50,19 @@ func (s *Server) handleFindPattern(ctx context.Context, req mcpsdk.CallToolReque
 		return errorResult("Invalid pattern: %v", err), nil
 	}
 
-	// Apply name constraints if provided.
-	if nc, ok := req.GetArguments()["name_constraints"]; ok {
-		if ncMap, ok := nc.(map[string]any); ok && len(ncMap) > 0 {
-			nameConst := make(patterns.NameConstraint, len(ncMap))
-			for k, v := range ncMap {
-				if vs, ok := v.(string); ok {
-					nameConst[k] = vs
-				}
-			}
-			p, err = p.WithNameConstraints(nameConst)
-			if err != nil {
-				return errorResult("Invalid name constraint: %v", err), nil
-			}
-		}
+	varTypes, err := stringMapParam(req, "type_constraints")
+	if err != nil {
+		return errorResult("Invalid type_constraints: %v", err), nil
+	}
+	if p, err = p.ConstrainTypes(varTypes); err != nil {
+		return errorResult("Invalid type_constraints: %v", err), nil
+	}
+	varNames, err := stringMapParam(req, "name_constraints")
+	if err != nil {
+		return errorResult("Invalid name_constraints: %v", err), nil
+	}
+	if p, err = p.ConstrainNames(varNames); err != nil {
+		return errorResult("Invalid name_constraints: %v", err), nil
 	}
 
 	// Enclosing-context filters (issue #8): "inside" / "not_inside".
@@ -605,6 +604,13 @@ func (s *Server) handleApplyTransform(ctx context.Context, req mcpsdk.CallToolRe
 	rw, err := transform.NewRewriter(engine.Engine, matchPat, replacePat)
 	if err != nil {
 		return errorResult("Invalid patterns: %v", err), nil
+	}
+	varTypes, err := stringMapParam(req, "type_constraints")
+	if err == nil {
+		err = rw.ConstrainTypes(varTypes)
+	}
+	if err != nil {
+		return errorResult("Invalid type_constraints: %v", err), nil
 	}
 	rw.InFile = engine.has
 	rw.AllowErrors = boolParam(req, "allow_errors")
