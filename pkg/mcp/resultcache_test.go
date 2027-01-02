@@ -112,11 +112,11 @@ func TestResultCache_KeyVariesByArgs(t *testing.T) {
 	}
 	c := newResultCache(t.TempDir())
 
-	k1, err := c.keyFor("find_unchecked_error", dir, map[string]any{"path": dir, "include_defers": false})
+	k1, err := c.keyFor("find_unchecked_error", dir, "", map[string]any{"path": dir, "include_defers": false})
 	if err != nil {
 		t.Fatal(err)
 	}
-	k2, err := c.keyFor("find_unchecked_error", dir, map[string]any{"path": dir, "include_defers": true})
+	k2, err := c.keyFor("find_unchecked_error", dir, "", map[string]any{"path": dir, "include_defers": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,11 +189,11 @@ func TestResultCache_KeyVariesByTool(t *testing.T) {
 	}
 	c := newResultCache(t.TempDir())
 
-	k1, err := c.keyFor("find_unchecked_error", dir, map[string]any{"path": dir})
+	k1, err := c.keyFor("find_unchecked_error", dir, "", map[string]any{"path": dir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	k2, err := c.keyFor("find_resource_leak", dir, map[string]any{"path": dir})
+	k2, err := c.keyFor("find_resource_leak", dir, "", map[string]any{"path": dir})
 	if err != nil {
 		t.Fatal(err)
 	}

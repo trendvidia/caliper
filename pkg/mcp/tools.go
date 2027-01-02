@@ -63,9 +63,6 @@ ENCLOSING-CONTEXT FILTERS (optional):
 USE THIS TOOL WHEN: you want to find specific code patterns, API usages,
 or structural idioms across a codebase. For control-flow properties
 (resource leaks, missing error checks), use the specialized tools instead.
-
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -119,9 +116,6 @@ used in a type assertion/switch.
 
 USE THIS TOOL WHEN: you want to understand how a type is used before
 refactoring it, or to find all places affected by a type change.
-
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -175,8 +169,9 @@ USE THIS TOOL WHEN: you suspect resource leaks, or before/after refactoring
 code that handles resources. Also useful for reviewing new code that opens
 files, connections, or locks.
 
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
+Respects .caliper.pxf walking up from the analysis path: its severity
+overrides apply. Its rules list does not, since calling this tool is asking
+for it.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -189,9 +184,6 @@ Examples:
   "os.OpenFile($args...)"   — matches os.OpenFile
   "$db.Query($args...)"     — matches Query on any *sql.DB
   "$mu.Lock()"              — matches Lock on any sync.Mutex/RWMutex
-
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
 `,
 			},
 			"release_method": map[string]any{
@@ -229,8 +221,9 @@ WHAT IT CATCHES:
 USE THIS TOOL WHEN: auditing error handling, reviewing new code, or
 enforcing a "no ignored errors" policy.
 
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
+Respects .caliper.pxf walking up from the analysis path: its severity
+overrides and infallible block apply. Its rules list does not, since calling this tool is asking
+for it.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -285,8 +278,9 @@ So zero findings does not mean the locking is right.
 USE THIS TOOL WHEN: reviewing concurrent code, investigating deadlocks,
 or auditing mutex usage.
 
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
+Respects .caliper.pxf walking up from the analysis path: its severity
+overrides apply. Its rules list does not, since calling this tool is asking
+for it.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -319,8 +313,9 @@ WHAT IT CATCHES:
 USE THIS TOOL WHEN: reviewing code that handles pointers, map lookups,
 or type assertions.
 
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
+Respects .caliper.pxf walking up from the analysis path: its severity
+overrides apply. Its rules list does not, since calling this tool is asking
+for it.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -367,8 +362,9 @@ EXAMPLES:
 USE THIS TOOL WHEN: you need to verify an ordering or reachability property
 between two code points that isn't covered by the specialized tools.
 
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
+Respects .caliper.pxf walking up from the analysis path: its severity
+overrides apply. Its rules list does not, since calling this tool is asking
+for it.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -390,9 +386,6 @@ infallible block, severity overrides, and rule enable/disable list apply.
   "never_between"  — exclude_pattern must never appear between from and target
   "exists_between" — exclude_pattern must appear at least once between from and target
   "dominates"      — from_pattern must dominate target_pattern
-
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
 `,
 			},
 			"exclude_pattern": map[string]any{
@@ -670,8 +663,9 @@ WHAT IT DOES NOT CATCH:
 USE THIS TOOL WHEN: reviewing concurrent code, investigating memory leaks,
 or auditing goroutine lifecycle management.
 
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
+Respects .caliper.pxf walking up from the analysis path: its severity
+overrides apply. Its rules list does not, since calling this tool is asking
+for it.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -703,8 +697,9 @@ WHAT IS SAFE:
 USE THIS TOOL WHEN: auditing code for SQL injection vulnerabilities,
 reviewing database access patterns, or checking user input handling.
 
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
+Respects .caliper.pxf walking up from the analysis path: its severity
+overrides apply. Its rules list does not, since calling this tool is asking
+for it.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -745,8 +740,9 @@ So zero findings does not mean the code is free of races. Run
 USE THIS TOOL WHEN: reviewing code that starts goroutines with go func(),
 including paths the tests don't reach.
 
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
+Respects .caliper.pxf walking up from the analysis path: its severity
+overrides apply. Its rules list does not, since calling this tool is asking
+for it.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -788,8 +784,9 @@ USE THIS TOOL WHEN: auditing a type that is meant to be safe for concurrent
 use. To confirm a finding, write a test that runs the read and the write at
 once, and run it with go test -race.
 
-Respects .caliper.pxf walking up from the analysis path; the project's
-severity overrides apply.
+Respects .caliper.pxf walking up from the analysis path: its severity
+overrides apply. Its rules list does not, since calling this tool is asking
+for it.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -828,8 +825,9 @@ WHY THIS MATTERS:
 USE THIS TOOL WHEN: reviewing context usage patterns, investigating
 timeout or cancellation issues, or enforcing context propagation rules.
 
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
+Respects .caliper.pxf walking up from the analysis path: its severity
+overrides apply. Its rules list does not, since calling this tool is asking
+for it.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -870,9 +868,6 @@ EXAMPLES:
 
 USE THIS TOOL WHEN: doing security audits, checking for injection
 vulnerabilities, or tracing untrusted data flow.
-
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -913,9 +908,6 @@ EXAMPLES:
 
 USE THIS TOOL WHEN: understanding how a function is used, preparing for
 refactoring, or auditing call patterns.
-
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -1031,9 +1023,6 @@ EXAMPLES:
 USE THIS TOOL WHEN: verifying interface contracts after refactoring,
 checking if a type implements a framework interface, or auditing
 interface compliance across a codebase.
-
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -1076,8 +1065,9 @@ WHAT IS SAFE:
 USE THIS TOOL WHEN: reviewing concurrent code that collects results
 from goroutines, or investigating intermittent data corruption.
 
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
+Respects .caliper.pxf walking up from the analysis path: its severity
+overrides apply. Its rules list does not, since calling this tool is asking
+for it.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -1118,8 +1108,9 @@ enforcing "no ignored errors" policies.
 
 Respects .caliper.pxf walking up from the analysis path.
 
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
+Respects .caliper.pxf walking up from the analysis path: its severity
+overrides and infallible block apply. Its rules list does not, since calling this tool is asking
+for it.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -1157,8 +1148,9 @@ WHAT IS SAFE:
 USE THIS TOOL WHEN: reviewing code that processes multiple resources in a
 loop, or investigating resource exhaustion issues.
 
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
+Respects .caliper.pxf walking up from the analysis path: its severity
+overrides apply. Its rules list does not, since calling this tool is asking
+for it.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -1209,8 +1201,9 @@ match. Suppress individual sites with //caliper:ignore.
 USE THIS TOOL WHEN: enforcing lifecycle pairs across a type's methods —
 Start/Stop, Open/Close, Subscribe/Unsubscribe, AddListener/RemoveListener.
 
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
+Respects .caliper.pxf walking up from the analysis path: its severity
+overrides apply. Its rules list does not, since calling this tool is asking
+for it.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
@@ -1262,8 +1255,9 @@ HOW IT WORKS:
 USE THIS TOOL WHEN: auditing create/refresh or snapshot/sync method
 pairs where stale copies of public state cause missed updates.
 
-Respects .caliper.pxf walking up from the analysis path; the project's
-infallible block, severity overrides, and rule enable/disable list apply.
+Respects .caliper.pxf walking up from the analysis path: its severity
+overrides apply. Its rules list does not, since calling this tool is asking
+for it.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",

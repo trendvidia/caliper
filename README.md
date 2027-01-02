@@ -244,8 +244,9 @@ severity = {
   resource_leak: "error"
   unchecked_error: "warning"
 }
+# What caliper-analyze runs when --rules is not given.
 rules {
-  enable = ["resource_leak", "unchecked_error"]
+  disable = ["defer_in_loop"]
 }
 engine {
   skip_generated = true

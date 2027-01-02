@@ -146,9 +146,9 @@ func (d *diagReader) logExit() {
 }
 
 // cachedHandler wraps a read-only tool handler with persistent result
-// caching. The cache key is (toolName, absPath, args, source-fingerprint),
-// so cache hits only happen when the same call is made against
-// unchanged source. Apply only to read-only handlers — mutation tools
+// caching. The cache key is (toolName, absPath, args, source-fingerprint,
+// config), so cache hits only happen when the same call is made against
+// unchanged source and .caliper.pxf. Apply only to read-only handlers — mutation tools
 // (apply_transform, etc.) must always run.
 func (s *Server) cachedHandler(toolName string, fn mcpserver.ToolHandlerFunc) mcpserver.ToolHandlerFunc {
 	return func(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -162,7 +162,7 @@ func (s *Server) cachedHandler(toolName string, fn mcpserver.ToolHandlerFunc) mc
 			return fn(ctx, req)
 		}
 
-		key, err := s.results.keyFor(toolName, absPath, args)
+		key, err := s.results.keyFor(toolName, absPath, s.projectConfig(absPath).Hash()+s.cfg.Hash(), args)
 		if err != nil {
 			return fn(ctx, req) // can't fingerprint; proceed without cache
 		}

@@ -26,7 +26,7 @@ import (
 const defaultCacheMaxBytes int64 = 100 * 1024 * 1024 // 100 MB
 
 // resultCache persists tool-call results to disk, keyed on a hash of
-// (tool name, analysis path, arguments, source-file fingerprint). The
+// (tool name, analysis path, arguments, source-file fingerprint, config). The
 // fingerprint changes whenever a .go file under the analysis path is
 // modified, so cache hits only happen for repeat invocations on
 // unchanged source.
@@ -71,9 +71,10 @@ func newResultCache(dir string) *resultCache {
 	}
 }
 
-// keyFor computes a stable cache key. argsJSON is canonical because
+// keyFor computes a stable cache key. config stands for the configuration
+// the result is made under. argsJSON is canonical because
 // Go's json.Marshal sorts map keys deterministically.
-func (c *resultCache) keyFor(toolName, absPath string, args map[string]any) (string, error) {
+func (c *resultCache) keyFor(toolName, absPath, config string, args map[string]any) (string, error) {
 	fp, err := c.fingerprint(absPath)
 	if err != nil {
 		return "", err
@@ -87,6 +88,7 @@ func (c *resultCache) keyFor(toolName, absPath string, args map[string]any) (str
 	h.Write(argsJSON)
 	h.Write([]byte{0})
 	h.Write([]byte(fp))
+	fmt.Fprintf(h, "\x00%s", config)
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
