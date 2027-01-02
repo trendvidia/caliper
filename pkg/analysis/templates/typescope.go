@@ -9,10 +9,11 @@ package templates
 
 import (
 	"bytes"
+	"cmp"
 	"go/ast"
 	"go/printer"
 	"go/types"
-	"sort"
+	"slices"
 
 	"github.com/trendvidia/caliper/pkg/analysis"
 	"github.com/trendvidia/caliper/pkg/analysis/patterns"
@@ -96,17 +97,17 @@ func nodeText(engine *analysis.Engine, n ast.Node) string {
 	return s
 }
 
-// sortFindings orders findings by location so whole-program templates
-// (which iterate map-keyed method sets) produce deterministic output.
+// sortFindings orders findings by position, then by rule and message, so that
+// the same code gives the same output: templates iterate maps, and functions
+// are analyzed in parallel.
 func sortFindings(fs []Finding) {
-	sort.Slice(fs, func(i, j int) bool {
-		a, b := fs[i].Location, fs[j].Location
-		if a.File != b.File {
-			return a.File < b.File
-		}
-		if a.Line != b.Line {
-			return a.Line < b.Line
-		}
-		return a.Column < b.Column
+	slices.SortStableFunc(fs, func(a, b Finding) int {
+		return cmp.Or(
+			cmp.Compare(a.Location.File, b.Location.File),
+			cmp.Compare(a.Location.Line, b.Location.Line),
+			cmp.Compare(a.Location.Column, b.Location.Column),
+			cmp.Compare(a.Kind, b.Kind),
+			cmp.Compare(a.Message, b.Message),
+		)
 	})
 }

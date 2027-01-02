@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	"maps"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
@@ -128,12 +130,19 @@ func newTaintState() *taintState {
 func (t *Tracker) Analyze() []TaintFlow {
 	state := newTaintState()
 
-	// Walk all SSA functions looking for source entry points.
+	// Walk all SSA functions looking for source entry points, by name: a
+	// function is visited once, so which flow reaches it first decides what
+	// is reported.
+	byName := make(map[string][]*ssa.Function)
 	for fn := range t.ipc.AllFunctions() {
-		if fn.Signature == nil {
-			continue
+		if fn.Signature != nil {
+			byName[fn.String()] = append(byName[fn.String()], fn)
 		}
-		t.findSourcesInFunction(fn, state)
+	}
+	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		for _, fn := range byName[name] {
+			t.findSourcesInFunction(fn, state)
+		}
 	}
 
 	// Filter out sanitized flows.

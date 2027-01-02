@@ -6,6 +6,7 @@ package taint
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/trendvidia/caliper/pkg/analysis"
@@ -284,5 +285,40 @@ func handler(r *Request) {
 
 	if len(flows) == 0 {
 		t.Fatal("expected taint flow with pointer source type, got none")
+	}
+}
+
+// TestFlowOrder: the flows come in the same order every time, and a flow
+// that several sources reach through one function starts at the same one.
+func TestFlowOrder(t *testing.T) {
+	engine, ipc := setupTaintProject(t, map[string]string{
+		"main.go": `package testpkg
+
+type Request struct{ Input string }
+
+func query(q string) {}
+
+func shared(q string) { query(q) }
+
+func a(r *Request) { query(r.Input) }
+func b(r *Request) { shared(r.Input) }
+func c(r *Request) { shared(r.Input) }
+func d(r *Request) { shared(r.Input) }
+func e(r *Request) { query(r.Input) }
+`,
+	})
+	config := TaintConfig{
+		Sources: []Source{{Package: "testpkg", Type: "Request"}},
+		Sinks:   []Sink{{Package: "testpkg", Function: "query", ArgIndex: -1}},
+	}
+	want := []int{9, 10, 13} // a, b through shared, e
+	for range 5 {
+		var got []int
+		for _, flow := range NewTracker(engine, ipc, config).Analyze() {
+			got = append(got, flow.Source.Line)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("flows start at lines %v, want %v", got, want)
+		}
 	}
 }

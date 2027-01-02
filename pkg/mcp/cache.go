@@ -17,7 +17,8 @@ const defaultMaxCacheEntries = 3
 
 // engineCache is an LRU cache of analysis engines keyed by absolute path.
 // It supports sub-path lookups: if /foo is cached and /foo/bar is requested,
-// the /foo engine is reused since it loads ./... which covers sub-packages.
+// lock gives the key of the /foo engine, whose ./... load covers sub-packages.
+// under narrows that engine to /foo/bar.
 type engineCache struct {
 	mu      sync.Mutex
 	entries map[string]*list.Element
@@ -42,6 +43,12 @@ type cacheEntry struct {
 	path   string
 	engine *analysis.Engine
 	source string // the source and options it was loaded from
+
+	// sub is engine narrowed to subPath, the last one asked for. It is kept
+	// for its call graph, which can take longer to build than a load, and
+	// only one is, because the graph is large.
+	sub     *analysis.Engine
+	subPath string
 }
 
 func newEngineCache(maxSize int) *engineCache {
@@ -72,21 +79,42 @@ func (c *engineCache) get(key string) (*analysis.Engine, string) {
 	return nil, ""
 }
 
+// under returns the engine cached for key narrowed to absPath, or nil if it
+// has no package there. The lock of key must be held.
+func (c *engineCache) under(key, absPath string) *analysis.Engine {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	elem, ok := c.entries[key]
+	if !ok {
+		return nil // evicted
+	}
+	entry := elem.Value.(*cacheEntry)
+	if entry.sub == nil || entry.subPath != absPath {
+		sub := entry.engine.Under(absPath)
+		if sub == nil {
+			return nil
+		}
+		entry.sub, entry.subPath = sub, absPath
+	}
+	return entry.sub
+}
+
 // lock acquires the mutex that serializes both first-load and subsequent
 // analysis for the given path. It returns the key the mutex belongs to, and
 // an unlock function.
 //
-// The key is absPath, or the nearest cached parent directory that covers it,
-// so that sub-path requests serialize against the engine they share. An
-// engine may only be used while the lock of the key it is cached under is
+// The key is absPath or, if shared is set and absPath is not cached, its
+// nearest cached parent directory, so that sub-path requests serialize
+// against the engine they share. An engine may only be used while the lock of the key it is cached under is
 // held.
 //
 // On a cold path (no cached engine yet) this still returns a real
 // mutex — that's the critical fix for the parallel-fan-out crash.
-func (c *engineCache) lock(absPath string) (key string, unlock func()) {
+func (c *engineCache) lock(absPath string, shared bool) (key string, unlock func()) {
 	c.mu.Lock()
 	key = absPath
-	if _, ok := c.entries[absPath]; !ok {
+	if _, ok := c.entries[absPath]; !ok && shared {
 		parent := ""
 		for path := range c.entries {
 			if isSubPath(path, absPath) && len(path) > len(parent) {
@@ -119,6 +147,7 @@ func (c *engineCache) put(absPath string, engine *analysis.Engine, source string
 		entry := elem.Value.(*cacheEntry)
 		entry.engine = engine
 		entry.source = source
+		entry.sub = nil
 		c.order.MoveToFront(elem)
 		return
 	}

@@ -144,7 +144,7 @@ func (s *Server) handleFindPattern(ctx context.Context, req mcpsdk.CallToolReque
 		if len(*bindings) > 0 {
 			bindMap := make(map[string]string)
 			for name, b := range *bindings {
-				bindMap[name] = fmt.Sprintf("%v", b.Node)
+				bindMap[name] = printNode(engine.Fset(), b.Node)
 			}
 			hit["bindings"] = bindMap
 		}

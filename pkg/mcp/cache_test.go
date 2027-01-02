@@ -51,7 +51,7 @@ func TestEngineCache_SubPathMatch(t *testing.T) {
 		"/project/other":        "/project",
 		"/other/path":           "/other/path",
 	} {
-		key, unlock := c.lock(path)
+		key, unlock := c.lock(path, true)
 		unlock()
 		if key != want {
 			t.Errorf("lock(%q) is the lock of %q, want %q", path, key, want)
@@ -135,7 +135,7 @@ func TestEngineCache_LockSerializesColdLoad(t *testing.T) {
 	for i := 0; i < goroutines; i++ {
 		go func() {
 			defer wg.Done()
-			_, unlock := c.lock("/cold/path")
+			_, unlock := c.lock("/cold/path", true)
 			defer unlock()
 
 			n := atomic.AddInt32(&inFlight, 1)
@@ -182,7 +182,7 @@ func TestEngineCache_LockReusesParentMutex(t *testing.T) {
 		}
 		go func(p string) {
 			defer wg.Done()
-			_, unlock := c.lock(p)
+			_, unlock := c.lock(p, true)
 			defer unlock()
 
 			n := atomic.AddInt32(&inFlight, 1)

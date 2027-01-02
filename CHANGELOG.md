@@ -15,6 +15,14 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Fixed
 
+- **A call on a directory answers for that directory** (#67). If a parent was
+  analyzed earlier in the same server, the MCP tools also reported findings
+  from outside the directory, and `apply_transform`, `migrate_api` and
+  `add_missing_cleanup` could write to files outside it.
+- **The same call gives the same answer** (#67). Findings came in another
+  order each time, so `max_findings` kept different ones. They are now in the
+  order of their position, in `caliper-analyze` too. `find_pattern` shows the
+  code of a binding such as `t.f`, where it showed a memory address.
 - **The `engine` block of `.caliper.pxf` is applied** (#65).
   `caliper-analyze` ignored it, so code behind a tag in `build_tags` was not
   analyzed. The MCP tools took it from the directory the server was started

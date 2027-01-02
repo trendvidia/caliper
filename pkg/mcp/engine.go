@@ -25,7 +25,9 @@ func (s *Server) defaultPath(path string) string {
 }
 
 // getEngine returns a cached engine for the given path, creating one on cache
-// miss or when the source has changed since the cached one was loaded.
+// miss or when the source has changed since the cached one was loaded. It
+// holds the packages under path and no others, also when it comes from the
+// engine of a parent directory (#67).
 //
 // The returned release function MUST be called (typically via defer) once
 // the caller is done using the engine. The returned mutex is held across
@@ -51,9 +53,9 @@ func (s *Server) getEngineWithProgress(path string, prog *progress) (*analysis.E
 	opts := s.engineOptions(absPath)
 	var unlock func()
 	var source string
-	for {
+	for shared := true; ; {
 		var key string
-		key, unlock = s.cache.lock(absPath)
+		key, unlock = s.cache.lock(absPath, shared)
 		// From here on, on any error path, unlock() must be called before
 		// returning. On the success path, ownership of unlock transfers to
 		// the caller, who is responsible for calling it once analysis is done.
@@ -63,7 +65,17 @@ func (s *Server) getEngineWithProgress(path string, prog *progress) (*analysis.E
 		source = fmt.Sprintf("%s %+v", sourceFingerprint(key), opts)
 		eng, loadedAt := s.cache.get(key)
 		if eng != nil && loadedAt == source {
-			return eng, unlock, nil
+			if key == absPath {
+				return eng, unlock, nil
+			}
+			if sub := s.cache.under(key, absPath); sub != nil {
+				return sub, unlock, nil
+			}
+			// The parent's load left the path out: a nested module or
+			// testdata, say, or a package with errors. Load it on its own.
+			unlock()
+			shared = false
+			continue
 		}
 		s.cache.invalidate(key)
 		if key == absPath {
