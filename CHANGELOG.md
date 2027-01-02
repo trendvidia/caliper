@@ -28,9 +28,16 @@ All notable user-visible changes to caliper. Format roughly follows
 - **`find_lock_violation` follows an unlock into a helper** (#55). A
   `Lock()` is no longer reported when a function of the same package,
   called after it, releases that mutex on every path: a package-level
-  mutex, or one passed as the receiver or an argument. The description no
-  longer claims double locks, which were never looked for, and says that
-  a mutex in a struct field (`c.mu.Lock()`) is not checked.
+  mutex, or one passed as the receiver or an argument.
+- **`find_lock_violation` checks a mutex in a struct field** (#57). Only
+  `mu.Lock()` on a variable was checked, never `c.mu.Lock()`, which is how
+  most code locks. It also checks locks inside function literals, and
+  reports a mutex locked twice. Expect new findings. `blocking_under_lock`
+  now sees an operation with no branch before it and one under a deferred
+  unlock, stops at the unlock, and no longer counts a `bytes.Buffer`, a
+  `sync.Cond`, `rand.Read`, or a write to a stream kept in the same struct
+  as the mutex. `find_race_condition` and `find_slice_append_race` accept a
+  field mutex as protection.
 
 ### Changed
 
