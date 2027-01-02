@@ -20,6 +20,9 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Added
 
+- **`go run ./internal/measure`** plants bugs in public modules and counts which
+  ones the tools find (#94). The results are in
+  [docs/measurement.md](docs/measurement.md).
 - **`allow_errors` for the transform tools** (#93), to write code that does not
   compile yet, as in a rename made in steps.
 - **`find_unlocked_field`** (#52): a struct field that is written with the
@@ -30,6 +33,9 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Fixed
 
+- **`format`, `max_findings` and `min_severity` work in each tool that reports
+  findings** (#94), as the README says. Eight of them ignored all three, such as
+  `find_lock_violation` and `find_resource_leak`.
 - **`type_constraints` is applied** (#96) by `find_pattern`, `apply_transform`
   and `migrate_api`. They ignored it, so a transform also changed the types
   that were left out. `*client.Client` now matches whatever the import path of

@@ -319,7 +319,7 @@ func (s *Server) handleFindResourceLeak(ctx context.Context, req mcpsdk.CallTool
 	if prog.active() {
 		prog.send(3, 3, "Done")
 	}
-	return s.findingsResult(findings), nil
+	return s.findingsResult(findings, req), nil
 }
 
 func (s *Server) handleFindUncheckedError(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -348,7 +348,7 @@ func (s *Server) handleFindUncheckedError(ctx context.Context, req mcpsdk.CallTo
 	if prog.active() {
 		prog.send(3, 3, "Done")
 	}
-	return s.findingsResult(findings), nil
+	return s.findingsResult(findings, req), nil
 }
 
 func (s *Server) handleFindLockViolation(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -375,7 +375,7 @@ func (s *Server) handleFindLockViolation(ctx context.Context, req mcpsdk.CallToo
 	if prog.active() {
 		prog.send(3, 3, "Done")
 	}
-	return s.findingsResult(findings), nil
+	return s.findingsResult(findings, req), nil
 }
 
 func (s *Server) handleFindNilDeref(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -399,7 +399,7 @@ func (s *Server) handleFindNilDeref(ctx context.Context, req mcpsdk.CallToolRequ
 	tmpl := &templates.NilDeref{FuncPattern: funcPattern}
 	findings := s.runTemplate(path, engine, tmpl)
 
-	return s.findingsResult(findings), nil
+	return s.findingsResult(findings, req), nil
 }
 
 func (s *Server) handleCheckPathProperty(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -931,7 +931,7 @@ func (s *Server) handleFindGoroutineLeak(ctx context.Context, req mcpsdk.CallToo
 
 	tmpl := &templates.GoroutineLeak{}
 	findings := s.runTemplate(path, engine, tmpl)
-	return s.findingsResult(findings), nil
+	return s.findingsResult(findings, req), nil
 }
 
 func (s *Server) handleFindSQLInjection(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -946,7 +946,7 @@ func (s *Server) handleFindSQLInjection(ctx context.Context, req mcpsdk.CallTool
 
 	tmpl := &templates.SQLInjection{}
 	findings := s.runTemplate(path, engine, tmpl)
-	return s.findingsResult(findings), nil
+	return s.findingsResult(findings, req), nil
 }
 
 func (s *Server) handleFindRaceCondition(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -968,7 +968,7 @@ func (s *Server) handleFindRaceCondition(ctx context.Context, req mcpsdk.CallToo
 			"note":  noRaceNote,
 		}), nil
 	}
-	return s.findingsResult(findings), nil
+	return s.findingsResult(findings, req), nil
 }
 
 // noRaceNote goes with an empty find_race_condition answer, which otherwise
@@ -1004,7 +1004,7 @@ func (s *Server) handleFindContextMisuse(ctx context.Context, req mcpsdk.CallToo
 
 	tmpl := &templates.ContextMisuse{FlagTodo: flagTodo}
 	findings := s.runTemplate(path, engine, tmpl)
-	return s.findingsResult(findings), nil
+	return s.findingsResult(findings, req), nil
 }
 
 func (s *Server) handleFindTaintFlow(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
