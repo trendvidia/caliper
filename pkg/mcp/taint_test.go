@@ -34,3 +34,34 @@ func handler(r *Request) { query("a" + r.Input); other("a") }
 		}
 	}
 }
+
+// TestMCP_TaintFlow_Method: a sink can name the method of one type (#82).
+func TestMCP_TaintFlow_Method(t *testing.T) {
+	srv := newTestServer(t, "test")
+	dir := setupMCPProject(t, map[string]string{"code.go": `package testpkg
+
+type Request struct{ Input string }
+
+type Client struct{}
+type Header struct{}
+
+func Get(url string) error           { return nil }
+func (*Client) Get(url string) error { return nil }
+func (Header) Get(key string) string { return "" }
+
+func handler(r *Request, c *Client, h Header) { Get(r.Input); c.Get(r.Input); h.Get(r.Input) }
+`})
+	for sink, want := range map[string]float64{
+		"testpkg.Get": 2, "testpkg.Client.Get": 1, "(*testpkg.Client).Get": 1, "*testpkg.Client.Get": 1, "testpkg.Other.Get": 0,
+	} {
+		result, err := srv.handleFindTaintFlow(context.Background(), makeRequest(map[string]any{
+			"path": dir, "source_type": "*testpkg.Request", "sink_function": sink,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if total := resultJSON(t, result)["total"]; total != want {
+			t.Errorf("%s: total %v, want %v", sink, total, want)
+		}
+	}
+}

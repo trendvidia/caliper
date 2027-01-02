@@ -27,9 +27,10 @@ type Source struct {
 	Field   string // optional — empty means the whole type is tainted
 }
 
-// Sink defines where tainted data must not reach without sanitization.
+// Sink defines where tainted data must not reach without sanitization. See
+// isNamed for what a name matches.
 type Sink struct {
-	Package  string // e.g., "database/sql"
+	Package  string // e.g., "database/sql", or with a type, "net/http.Client"
 	Function string // e.g., "Query", "Exec"
 	ArgIndex int    // which argument is sensitive (0-based), -1 = any
 }
@@ -656,7 +657,7 @@ func passedEverywhere(typ types.Type) bool {
 // argIdx is in a sensitive position.
 func (t *Tracker) isSink(fn *ssa.Function, argIdx int) bool {
 	return slices.ContainsFunc(t.config.Sinks, func(sink Sink) bool {
-		if sink.Package != funcPkgPath(fn) || sink.Function != fn.Name() {
+		if !isNamed(fn, sink.Package, sink.Function) {
 			return false
 		}
 		return sink.ArgIndex == argIdx || sink.ArgIndex == -1 && !isPlaceholderArg(fn, argIdx) && !isDestination(fn, argIdx)
@@ -666,13 +667,47 @@ func (t *Tracker) isSink(fn *ssa.Function, argIdx int) bool {
 // isSanitizer checks whether fn is a configured sanitizer.
 func (t *Tracker) isSanitizer(fn *ssa.Function) bool {
 	return slices.ContainsFunc(t.config.Sanitizers, func(san Sanitizer) bool {
-		return san.Package == funcPkgPath(fn) && san.Function == fn.Name()
+		return isNamed(fn, san.Package, san.Function)
 	})
 }
 
 // --------------------------------------------------------------------------
 // Helpers
 // --------------------------------------------------------------------------
+
+// isNamed reports whether the name pkg.name means fn. pkg is the path of a
+// package, or that and a type ("net/http.Client") for a method of the type.
+//
+// Without a type, the name means the package's function and each method that
+// does the same for a configured value, which is one with the same signature:
+// net/http.Get is also Client.Get, and not Header.Get. If the package has no
+// such function, as with database/sql.Query, it means each method (#82).
+func isNamed(fn *ssa.Function, pkg, name string) bool {
+	path := funcPkgPath(fn)
+	if fn.Name() != name || !strings.HasPrefix(pkg, path) {
+		return false
+	}
+	recv := fn.Signature.Recv()
+	if pkg != path {
+		return recv != nil && pkg == path+"."+typeName(recv.Type())
+	}
+	if recv == nil || fn.Object() == nil {
+		return true
+	}
+	function, ok := fn.Object().Pkg().Scope().Lookup(name).(*types.Func)
+	return !ok || types.Identical(function.Type(), fn.Object().Type()) // ignores receivers
+}
+
+// typeName returns the name of a named type, or of the one typ points to.
+func typeName(typ types.Type) string {
+	if ptr, ok := types.Unalias(typ).(*types.Pointer); ok {
+		typ = ptr.Elem()
+	}
+	if named, ok := types.Unalias(typ).(*types.Named); ok {
+		return named.Obj().Name()
+	}
+	return ""
+}
 
 // isPlaceholderArg reports whether argument argIdx of fn is a value for a
 // placeholder in an SQL query, which is the safe way to pass one. fn is then a

@@ -35,6 +35,10 @@ All notable user-visible changes to caliper. Format roughly follows
   analyzed. The MCP tools took it from the directory the server was started
   in, and now take it from the analyzed project first. Findings can appear in
   a project that has this block.
+- **`find_taint_flow` no longer takes `Header.Get` for `net/http.Get`** (#82).
+  If the package of the sink has a function of that name, a method counts only
+  with the same signature, as `Client.Get` has. `package.Type.Method`, such as
+  `net/http.Client.Get`, now names the method of one type.
 - **`find_taint_flow` follows calls through an interface** (#81) that the
   analyzed code declares, into each implementation, and finds a sink behind
   one, such as a query through a `DBTX`. It also follows a struct field within
