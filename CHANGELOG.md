@@ -19,6 +19,13 @@ All notable user-visible changes to caliper. Format roughly follows
   method and not in another. It now lists what it catches and what it does
   not, and an answer with no findings carries a `note` saying that this is
   not proof of no races. What the check finds is unchanged.
+- **`find_lock_violation` follows an unlock into a helper** (#55). A
+  `Lock()` is no longer reported when a function of the same package,
+  called after it, releases that mutex on every path: a package-level
+  mutex, or one passed as the receiver or an argument. The description no
+  longer claims double locks, which were never looked for, and says that
+  a mutex in a struct field (`c.mu.Lock()`) is not checked.
+
 ### Changed
 
 - **`github.com/trendvidia/protowire-go` v1.3.2 → v1.13.0.** A
