@@ -80,6 +80,28 @@ func stringSliceParam(req mcpsdk.CallToolRequest, key string) ([]string, error) 
 	return out, nil
 }
 
+// stringMapParam returns the object at key, whose values must be strings, or
+// nil if the key is absent.
+func stringMapParam(req mcpsdk.CallToolRequest, key string) (map[string]string, error) {
+	v, ok := req.GetArguments()[key]
+	if !ok || v == nil {
+		return nil, nil
+	}
+	obj, ok := v.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("must be an object of strings, got %T", v)
+	}
+	out := make(map[string]string, len(obj))
+	for k, e := range obj {
+		s, ok := e.(string)
+		if !ok {
+			return nil, fmt.Errorf("the value for %q must be a string, got %T", k, e)
+		}
+		out[k] = s
+	}
+	return out, nil
+}
+
 // intParam returns the int value at key. JSON numbers arrive as float64,
 // so the helper handles that conversion.
 func intParam(req mcpsdk.CallToolRequest, key string) int {

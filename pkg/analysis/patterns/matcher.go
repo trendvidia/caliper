@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"go/types"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -129,7 +130,46 @@ func Compile(pattern string) (*Pattern, error) {
 	}, nil
 }
 
+// ConstrainTypes returns a copy of the pattern with type constraints set, or an
+// error if one is for a metavariable that the pattern does not bind to a single
+// expression. Such a constraint would make it match nothing.
+func (p *Pattern) ConstrainTypes(tc TypeConstraint) (*Pattern, error) {
+	for name := range tc {
+		if err := p.checkConstrained(name); err != nil {
+			return nil, err
+		}
+	}
+	return p.WithTypeConstraints(tc), nil
+}
+
+// ConstrainNames is ConstrainTypes for name constraints.
+func (p *Pattern) ConstrainNames(nc NameConstraint) (*Pattern, error) {
+	for name := range nc {
+		if err := p.checkConstrained(name); err != nil {
+			return nil, err
+		}
+	}
+	return p.WithNameConstraints(nc)
+}
+
+// checkConstrained returns an error if a constraint on the named metavariable
+// could not be met.
+func (p *Pattern) checkConstrained(name string) error {
+	if kind, ok := p.meta[name]; ok && kind == metaSingle {
+		return nil
+	}
+	var names []string
+	for n, kind := range p.meta {
+		if kind == metaSingle {
+			names = append(names, n)
+		}
+	}
+	slices.Sort(names)
+	return fmt.Errorf("constraint on %q: the pattern %s has no single metavariable of that name, only %q", name, p.raw, names)
+}
+
 // WithTypeConstraints returns a copy of the pattern with type constraints set.
+// It does not check them; see ConstrainTypes.
 func (p *Pattern) WithTypeConstraints(tc TypeConstraint) *Pattern {
 	cp := *p
 	cp.typeConstraints = tc
@@ -138,7 +178,8 @@ func (p *Pattern) WithTypeConstraints(tc TypeConstraint) *Pattern {
 
 // WithNameConstraints returns a copy of the pattern with name constraints set.
 // Name constraints restrict metavariable bindings to identifiers whose names
-// match the given regexes. Returns an error if any regex is invalid.
+// match the given regexes. Returns an error if any regex is invalid. It does not
+// check that the pattern has the metavariables; see ConstrainNames.
 func (p *Pattern) WithNameConstraints(nc NameConstraint) (*Pattern, error) {
 	compiled := make(map[string]*regexp.Regexp, len(nc))
 	for varName, regex := range nc {
@@ -682,62 +723,56 @@ func min(a, b int) int {
 	return b
 }
 
-// typeMatches checks whether a type satisfies a type constraint string.
-// The constraint can be:
-//   - A simple name: "error", "int", "string"
-//   - A qualified name: "io.Reader", "context.Context"
-//   - An interface check: types implementing the interface are accepted
+// typeMatches reports whether t is the type that constraint names, as Go
+// writes it: "int", "*os.File", "[]io.Reader". A package goes by its name or
+// its import path, and can be left out: "*Client". A type also stands for the
+// pointer to it, and "error" for each type that implements it.
 func typeMatches(t types.Type, constraint string) bool {
 	if t == nil {
 		return false
 	}
-
-	// Get the string representation of the type.
-	typeStr := t.String()
-
-	// Direct string match (handles "int", "string", "error", "io.Reader", etc.)
-	if typeStr == constraint {
+	if isNamed(t, constraint) {
 		return true
 	}
-
-	// Check unqualified name: constraint "Reader" matches "io.Reader"
-	if idx := strings.LastIndex(typeStr, "."); idx >= 0 {
-		if typeStr[idx+1:] == constraint {
-			return true
-		}
-	}
-
-	// Check if constraint ends with the type's short name
-	// e.g., constraint "io.Reader" matches type "*io.Reader" (pointer to interface)
-	if strings.HasSuffix(typeStr, "."+constraint) || strings.HasSuffix(typeStr, "/"+constraint) {
+	if ptr, ok := types.Unalias(t).(*types.Pointer); ok && isNamed(ptr.Elem(), constraint) {
 		return true
 	}
-
-	// Handle pointer types: *T should match constraint "T"
-	if ptr, ok := t.(*types.Pointer); ok {
-		return typeMatches(ptr.Elem(), constraint)
-	}
-
-	// Handle named types: check if constraint matches the underlying type name
-	if named, ok := t.(*types.Named); ok {
-		obj := named.Obj()
-		if obj.Name() == constraint {
-			return true
-		}
-		// Check with package path: "pkg.Type"
-		if obj.Pkg() != nil {
-			qualified := obj.Pkg().Name() + "." + obj.Name()
-			if qualified == constraint {
-				return true
-			}
-		}
-	}
-
-	// Special case: "error" interface check
 	if constraint == "error" {
 		errorIface := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 		return types.Implements(t, errorIface) || types.Implements(types.NewPointer(t), errorIface)
 	}
-
 	return false
+}
+
+// isNamed reports whether name is a way to write t.
+func isNamed(t types.Type, name string) bool {
+	for _, t := range []types.Type{t, types.Unalias(t)} {
+		for _, qualifier := range []types.Qualifier{
+			nil, // the import path
+			(*types.Package).Name,
+			func(*types.Package) string { return "" },
+		} {
+			if types.TypeString(t, qualifier) == name {
+				return true
+			}
+		}
+	}
+	elem, pointer := strings.CutPrefix(name, "*")
+	if pointer {
+		ptr, ok := types.Unalias(t).(*types.Pointer)
+		return ok && isNamed(ptr.Elem(), elem)
+	}
+	named, ok := types.Unalias(t).(*types.Named)
+	if !ok {
+		return false
+	}
+	// The end of an import path will do, as in "client/v2.Client", and so will
+	// a generic type without its arguments.
+	full := "/" + types.TypeString(named, nil)
+	if strings.HasSuffix(full, "/"+name) {
+		return true
+	}
+	generic, _, ok := strings.Cut(full, "[")
+	obj := named.Obj()
+	return ok && (strings.HasSuffix(generic, "/"+name) || obj.Name() == name || obj.Pkg() != nil && obj.Pkg().Name()+"."+obj.Name() == name)
 }

@@ -12,6 +12,12 @@ All notable user-visible changes to caliper. Format roughly follows
   transform tools. A transform writes only when the call says
   `"preview": false`.
 
+### Removed
+
+- **The `explicit` style of `add_missing_cleanup`** (#99). It closed the
+  resource directly after it was opened, before it was used. Asking for it is
+  an error. In the library, `CleanupInserter` has no `Style` field any more.
+
 ### Added
 
 - **`allow_errors` for the transform tools** (#93), to write code that does not
@@ -24,6 +30,12 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Fixed
 
+- **`type_constraints` is applied** (#96) by `find_pattern`, `apply_transform`
+  and `migrate_api`. They ignored it, so a transform also changed the types
+  that were left out. `*client.Client` now matches whatever the import path of
+  `client` is, and `Buffer` no longer matches `map[string]bytes.Buffer`, also
+  in `.gcl` patterns. A type or name constraint on a metavariable that the
+  pattern does not have is an error; it made the pattern match nothing.
 - **A transform does not write code that does not compile** (#93).
   `apply_transform`, `migrate_api` and `add_missing_cleanup` check the result
   in memory first. If it has a compile error they write nothing and list the

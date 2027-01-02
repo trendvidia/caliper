@@ -35,19 +35,24 @@ func POptDescription(desc string) PatternOption {
 	return func(e *PatternEntry) { e.Description = desc }
 }
 
-// POptTypes applies type constraints to the pattern.
+// POptTypes applies type constraints to the pattern. Register returns the
+// error if one is invalid.
 func POptTypes(tc TypeConstraint) PatternOption {
-	return func(e *PatternEntry) {
-		e.Pattern = e.Pattern.WithTypeConstraints(tc)
-	}
+	return constrain(func(p *Pattern) (*Pattern, error) { return p.ConstrainTypes(tc) })
 }
 
-// POptNames applies name constraints to the pattern.
-// Panics on invalid regex — validate before calling, or use Register
-// which returns the error.
+// POptNames applies name constraints to the pattern. Register returns the
+// error if one is invalid.
 func POptNames(nc NameConstraint) PatternOption {
+	return constrain(func(p *Pattern) (*Pattern, error) { return p.ConstrainNames(nc) })
+}
+
+func constrain(apply func(*Pattern) (*Pattern, error)) PatternOption {
 	return func(e *PatternEntry) {
-		p, err := e.Pattern.WithNameConstraints(nc)
+		if e.Pattern == nil {
+			return // an option before this one failed
+		}
+		p, err := apply(e.Pattern)
 		if err != nil {
 			// Store error in entry description as a signal; Register checks this.
 			e.Description = "ERROR: " + err.Error()
