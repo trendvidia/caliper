@@ -96,10 +96,11 @@ func (rc *RaceCondition) checkClosure(ctx *TemplateContext, goStmt *ast.GoStmt, 
 	for varName := range freeVars {
 		// Skip channel-type variables — channels are designed for concurrent use.
 		if ctx.Func.Info != nil {
-			if obj := lookupIdent(ctx, varName); obj != nil {
-				if isChanType(obj.Type()) {
-					continue
-				}
+			// A name that is no captured variable, such as _ or a field's
+			// name, has nothing to race on.
+			obj := capturedVar(ctx, funcLit, varName)
+			if obj == nil || isChanType(obj.Type()) {
+				continue
 			}
 		}
 
@@ -157,7 +158,7 @@ func (rc *RaceCondition) checkClosure(ctx *TemplateContext, goStmt *ast.GoStmt, 
 
 		// Special case: map types are never safe for concurrent access.
 		if ctx.Func.Info != nil {
-			if obj := lookupIdent(ctx, varName); obj != nil {
+			if obj := capturedVar(ctx, funcLit, varName); obj != nil {
 				t := obj.Type()
 				if isMapType(t) {
 					severity = "error"
@@ -548,35 +549,29 @@ func stmtHasUnlockCall(stmt ast.Stmt) bool {
 	return found
 }
 
-// lookupIdent finds the types.Object for a variable name in the function
-// scope. The first call against a TemplateContext builds a name → *types.Var
-// map over Func.Info.Defs (one O(n) pass); subsequent calls are O(1).
-//
-// Without memoization this was a hot path: race.go and slicerace.go call
-// lookupIdent for every free variable in every goroutine closure, and
-// types.Info.Defs is package-wide (potentially thousands of entries on a
-// large project).
-func lookupIdent(ctx *TemplateContext, name string) types.Object {
-	if ctx.Func.Info == nil || ctx.Func.Info.Defs == nil {
+// capturedVar returns the variable that name refers to in a closure and that
+// is declared outside it, or nil. It goes through the closure's own uses:
+// the package can hold any number of variables of that name.
+func capturedVar(ctx *TemplateContext, closure *ast.FuncLit, name string) types.Object {
+	if ctx.Func.Info == nil {
 		return nil
 	}
-	if ctx.defsByName == nil {
-		ctx.defsByName = make(map[string]types.Object)
-		for ident, obj := range ctx.Func.Info.Defs {
-			if obj == nil {
-				continue
-			}
-			if _, ok := obj.(*types.Var); !ok {
-				continue
-			}
-			// First-write-wins to mirror the previous behavior of
-			// returning on first match in map iteration order.
-			if _, seen := ctx.defsByName[ident.Name]; !seen {
-				ctx.defsByName[ident.Name] = obj
-			}
+	var found types.Object
+	ast.Inspect(closure.Body, func(n ast.Node) bool {
+		if found != nil {
+			return false
 		}
-	}
-	return ctx.defsByName[name]
+		ident, ok := n.(*ast.Ident)
+		if !ok || ident.Name != name {
+			return true
+		}
+		v, ok := ctx.Func.Info.Uses[ident].(*types.Var)
+		if ok && !v.IsField() && (v.Pos() < closure.Pos() || v.Pos() >= closure.End()) {
+			found = v
+		}
+		return true
+	})
+	return found
 }
 
 // isMapType checks if a type is a map type.

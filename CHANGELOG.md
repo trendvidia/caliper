@@ -19,6 +19,12 @@ All notable user-visible changes to caliper. Format roughly follows
   method and not in another. It now lists what it catches and what it does
   not, and an answer with no findings carries a `note` saying that this is
   not proof of no races. What the check finds is unchanged.
+- **`find_race_condition` and `find_slice_append_race` no longer confuse
+  variables of the same name** (#59). A channel or a non-slice of that name
+  in another function of the package could hide a real race, or put the
+  wrong type in the message. Expect findings that were missed before. A
+  race on `_`, or on a local that only shares a field's name, is no longer
+  reported.
 - **`find_lock_violation` follows an unlock into a helper** (#55). A
   `Lock()` is no longer reported when a function of the same package,
   called after it, releases that mutex on every path: a package-level

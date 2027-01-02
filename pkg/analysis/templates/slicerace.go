@@ -61,7 +61,7 @@ func (sa *SliceAppendRace) Analyze(ctx *TemplateContext) []Finding {
 			}
 
 			// Verify it's actually a slice type.
-			if obj := lookupIdent(ctx, target.name); obj != nil {
+			if obj := capturedVar(ctx, funcLit, target.name); obj != nil {
 				if !isSliceType(obj.Type()) {
 					continue
 				}
