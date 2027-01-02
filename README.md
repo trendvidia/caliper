@@ -61,7 +61,7 @@ For team-wide configuration, add a `.mcp.json` file to your project root:
 
 ## Tools
 
-Caliper exposes 26 MCP tools across seven categories.
+Caliper exposes 27 MCP tools across seven categories.
 
 ### Bug Detection
 
@@ -80,6 +80,7 @@ Caliper exposes 26 MCP tools across seven categories.
 | Tool | Description |
 |---|---|
 | `find_race_condition` | Data races from goroutine closure captures, with sync.WaitGroup/Once/channel/mutex awareness |
+| `find_unlocked_field` | Fields written under the struct's mutex and read without it. Opt-in: not a default rule, and each finding needs checking |
 | `find_goroutine_leak` | Goroutines with an endless loop that nothing can leave |
 | `find_slice_append_race` | Concurrent `append` to shared slices (silent data corruption) |
 

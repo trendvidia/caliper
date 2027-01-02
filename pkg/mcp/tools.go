@@ -733,6 +733,7 @@ WHAT IT CATCHES:
 
 WHAT IT DOES NOT CATCH:
   - A struct field locked in one method and used without the lock in another
+    (find_unlocked_field looks for these)
   - A goroutine started on a named function or method: go w.run()
   - Goroutines that race only with each other, such as ones started in a loop
   - Package-level variables
@@ -746,6 +747,49 @@ including paths the tests don't reach.
 
 Respects .caliper.pxf walking up from the analysis path; the project's
 infallible block, severity overrides, and rule enable/disable list apply.
+`,
+	InputSchema: mcpsdk.ToolInputSchema{
+		Type: "object",
+		Properties: map[string]any{
+			"path": map[string]any{
+				"type":        "string",
+				"description": "File or directory to analyze. Defaults to current working directory.",
+			},
+		},
+	},
+}
+
+var findUnlockedFieldTool = mcpsdk.Tool{
+	Name: "find_unlocked_field",
+	Description: `Find struct fields that are written with the struct's mutex held and read
+somewhere without it.
+
+Expect to check each finding by hand. On real code about one field in four
+was a race. The rest were mostly used by one goroutine only, or read when
+nothing could write, which the code does not show. So this is not one of the
+default rules: it runs when you ask for it.
+
+WHAT IT CATCHES:
+  - func (c *C) Get() int { return c.n }, when Set writes c.n under c.mu
+  - A read after the unlock, or on a path that did not take the lock
+Each field is reported once, at its first unlocked read in an exported
+function, with the number of others.
+
+WHAT IT DOES NOT CATCH:
+  - A field that is also written without the lock, outside a constructor
+  - An unlocked read in an unexported function only
+  - A map, slice or pointer returned from under its lock
+  - A mutex that is not in the same struct as the field
+
+Calling a function with the lock held counts as holding it when every call in
+the package does, or when its name ends in Locked.
+
+USE THIS TOOL WHEN: auditing a type that is meant to be safe for concurrent
+use. To confirm a finding, write a test that runs the read and the write at
+once, and run it with go test -race.
+
+Respects .caliper.pxf walking up from the analysis path; the project's
+severity overrides apply.
 `,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
