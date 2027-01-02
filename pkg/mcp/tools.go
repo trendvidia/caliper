@@ -195,11 +195,6 @@ Examples:
 				"type":        "string",
 				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
-			"severity": map[string]any{
-				"type":        "string",
-				"enum":        []string{"any_path", "all_paths"},
-				"description": "Has no effect: a resource is reported when the release is missing on any path, with either value.",
-			},
 		},
 		Required: []string{"acquire_pattern"},
 	},

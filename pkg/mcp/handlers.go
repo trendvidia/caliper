@@ -295,12 +295,10 @@ func (s *Server) handleFindResourceLeak(ctx context.Context, req mcpsdk.CallTool
 	acquirePattern := stringParam(req, "acquire_pattern")
 	releaseMethod := stringParam(req, "release_method")
 	path := stringParam(req, "path")
-	severity := stringParam(req, "severity")
 
 	path = s.defaultPath(path)
-	allPaths := severity != "any_path"
 
-	tmpl, err := templates.NewResourceLeak(acquirePattern, releaseMethod, allPaths)
+	tmpl, err := templates.NewResourceLeak(acquirePattern, releaseMethod)
 	if err != nil {
 		return errorResult("Invalid acquire pattern: %v", err), nil
 	}

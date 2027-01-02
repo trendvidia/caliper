@@ -377,19 +377,17 @@ func noResource() string {
 }
 `
 	engine := setupProject(t, src)
-	for _, allPaths := range []bool{true, false} {
-		var findings []Finding
-		for _, pattern := range []string{"$f, $err := os.Open($x)", "$f, $err = os.Open($x)", "$f, $err := os.Create($x)", "$r, $err := http.Get($x)", "$n, $_ := os.Hostname()"} {
-			tmpl, err := NewResourceLeak(pattern, "", allPaths)
-			if err != nil {
-				t.Fatal(err)
-			}
-			findings = append(findings, RunTemplate(engine, tmpl)...)
+	var findings []Finding
+	for _, pattern := range []string{"$f, $err := os.Open($x)", "$f, $err = os.Open($x)", "$f, $err := os.Create($x)", "$r, $err := http.Get($x)", "$n, $_ := os.Hostname()"} {
+		tmpl, err := NewResourceLeak(pattern, "")
+		if err != nil {
+			t.Fatal(err)
 		}
-		checkLines(t, src, findings)
-		if !slices.ContainsFunc(findings, func(f Finding) bool { return strings.Contains(f.Suggestion, "defer resp.Body.Close()") }) {
-			t.Error("no suggestion to close the body")
-		}
+		findings = append(findings, RunTemplate(engine, tmpl)...)
+	}
+	checkLines(t, src, findings)
+	if !slices.ContainsFunc(findings, func(f Finding) bool { return strings.Contains(f.Suggestion, "defer resp.Body.Close()") }) {
+		t.Error("no suggestion to close the body")
 	}
 }
 

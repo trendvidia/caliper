@@ -545,7 +545,7 @@ func (ci *CleanupInserter) Apply() (*Result, error) {
 }
 
 func (ci *CleanupInserter) run(preview bool) (*Result, error) {
-	tmpl, err := templates.NewResourceLeak(ci.AcquirePattern, ci.ReleaseMethod, true)
+	tmpl, err := templates.NewResourceLeak(ci.AcquirePattern, ci.ReleaseMethod)
 	if err != nil {
 		return nil, fmt.Errorf("compiling acquire pattern: %w", err)
 	}
