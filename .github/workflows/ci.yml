@@ -43,7 +43,9 @@ jobs:
         run: go build ./...
 
       - name: test
-        run: go test -race ./...
+        # The default limit is 10m for each package. A slow macOS runner needs
+        # most of that, or more (#91).
+        run: go test -race -timeout 20m ./...
 
   lint:
     name: golangci-lint
