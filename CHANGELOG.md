@@ -7,6 +7,13 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Fixed
 
+- **`find_goroutine_leak` asks whether the loop can end** (#54). A loop
+  that ends with `return`, `break`, `goto`, `panic` or `os.Exit` is no
+  longer reported. An endless loop is reported even when it receives from a
+  channel or holds a `range`, which used to hide it, and so is
+  `for i := 0; ; i++`. A loop around a ticker that is meant to run for the
+  life of the program is therefore a new finding: suppress it with
+  `//caliper:ignore goroutine_leak`.
 - **`find_race_condition` says what it covers** (#52). Its description
   claimed races it never looked for, such as a struct field locked in one
   method and not in another. It now lists what it catches and what it does
