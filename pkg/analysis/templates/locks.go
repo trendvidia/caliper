@@ -34,6 +34,7 @@ func (lv *LockViolation) Analyze(ctx *TemplateContext) []Finding {
 // checkMissingUnlock finds Lock() calls where Unlock() is missing on some path.
 func (lv *LockViolation) checkMissingUnlock(ctx *TemplateContext) []Finding {
 	var findings []Finding
+	var helpers *unlockHelpers // built for the first lock that needs it
 
 	for _, block := range ctx.CFG.Blocks {
 		for _, node := range block.Nodes {
@@ -68,6 +69,24 @@ func (lv *LockViolation) checkMissingUnlock(ctx *TemplateContext) []Finding {
 				// it, and analyzing that is out of scope here.
 				if isLockTransferred(ctx.Func.Func.Body, mutexName, unlockMethod) {
 					continue
+				}
+				// Or a function it calls releases the lock. Only a call
+				// after the Lock() counts in the Lock()'s own block.
+				if helpers == nil {
+					helpers = newUnlockHelpers(ctx)
+				}
+				if ctx.Func.Info != nil {
+					mutex := ctx.Func.Info.Uses[lockCallReceiver(node)]
+					violations = cfg.Reachable(ctx.CFG, block, func(b *cfg.Block, n ast.Node) bool {
+						if unlockPred(b, n) {
+							return true
+						}
+						call, ok := n.(*ast.CallExpr)
+						return ok && (b != block || call.Pos() > node.Pos()) && helpers.releases(call, mutex, unlockMethod)
+					}, cfg.AllPaths)
+					if len(violations) == 0 {
+						continue
+					}
 				}
 				findings = append(findings, Finding{
 					Kind:     "lock_violation",
