@@ -35,6 +35,13 @@ All notable user-visible changes to caliper. Format roughly follows
   analyzed. The MCP tools took it from the directory the server was started
   in, and now take it from the analyzed project first. Findings can appear in
   a project that has this block.
+- **`find_taint_flow` follows calls through an interface** (#81) that the
+  analyzed code declares, into each implementation, and finds a sink behind
+  one, such as a query through a `DBTX`. It also follows a struct field within
+  a function, and a local variable that a library fills: `json.Decode(&v)`, a
+  `strings.Builder`. The writer that `fmt.Fprintf` and the like print to is
+  no longer taken for the data, and nor is a row that was found by a tainted
+  value. Expect more findings.
 - **`find_taint_flow` finds values that are changed on the way** (#79):
   concatenated, converted, returned, captured by a function literal, passed to
   a variadic function, or passed through a library such as `fmt.Sprintf`. It

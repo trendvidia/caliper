@@ -1070,8 +1070,8 @@ func (s *Server) handleFindTaintFlow(ctx context.Context, req mcpsdk.CallToolReq
 
 // noTaintNote goes with an empty find_taint_flow answer, which otherwise
 // reads as "safe" (#79).
-const noTaintNote = "Not proof of no flow. This does not follow a value through a struct field that is set and read elsewhere, " +
-	"a pointer that a library writes to (json.Decode(&v), a strings.Builder), or a call of your own code through an interface. " +
+const noTaintNote = "Not proof of no flow. This does not follow a struct as a whole after one of its fields was set, " +
+	"a field from one function to another, a call through a function value, or a call through an interface that a library declares. " +
 	"It also finds nothing if source_type or sink_function names no type or function in use."
 
 func (s *Server) handleFindCallSites(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
