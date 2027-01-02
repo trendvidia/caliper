@@ -41,7 +41,7 @@ type engineCache struct {
 type cacheEntry struct {
 	path   string
 	engine *analysis.Engine
-	source string // sourceFingerprint of path, taken before the load
+	source string // the source and options it was loaded from
 }
 
 func newEngineCache(maxSize int) *engineCache {
@@ -56,8 +56,8 @@ func newEngineCache(maxSize int) *engineCache {
 	}
 }
 
-// get returns the engine cached for key and the source fingerprint it was
-// loaded at, or nil. key comes from lock, and its lock must be held.
+// get returns the engine cached for key and the source it was loaded from,
+// or nil. key comes from lock, and its lock must be held.
 func (c *engineCache) get(key string) (*analysis.Engine, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -108,7 +108,7 @@ func (c *engineCache) lock(absPath string) (key string, unlock func()) {
 	return key, pl.Unlock
 }
 
-// put adds an engine loaded at the given source fingerprint to the cache,
+// put adds an engine loaded from the given source to the cache,
 // evicting the least recently used entry if the cache is full.
 func (c *engineCache) put(absPath string, engine *analysis.Engine, source string) {
 	c.mu.Lock()

@@ -160,6 +160,9 @@ func (s *Server) cachedHandler(toolName string, fn mcpserver.ToolHandlerFunc) mc
 		if path == "" {
 			path = s.cfg.DefaultPath()
 		}
+		if toolName == explainMatchTool.Name {
+			path = stringParam(req, "file") // it loads the file's package, not the path
+		}
 		absPath, err := filepath.Abs(path)
 		if err != nil {
 			return fn(ctx, req)
@@ -196,12 +199,7 @@ func (s *Server) cachedHandler(toolName string, fn mcpserver.ToolHandlerFunc) mc
 // sourcesOf returns the paths whose contents a call of the tool depends on:
 // the analysis path, and the files that some tools read besides it.
 func (s *Server) sourcesOf(toolName, absPath string, req mcpsdk.CallToolRequest) []string {
-	switch toolName {
-	case explainMatchTool.Name: // loads the file's package, not the path
-		if file, err := filepath.Abs(stringParam(req, "file")); err == nil {
-			return []string{file}
-		}
-	case runPatternsTool.Name:
+	if toolName == runPatternsTool.Name {
 		return append([]string{absPath}, s.gclPaths(stringParam(req, "gcl_file"), absPath)...)
 	}
 	return []string{absPath}

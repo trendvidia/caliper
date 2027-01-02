@@ -712,11 +712,16 @@ func fileExists(path string) bool {
 // NewEngineForFile creates an engine that loads only the package containing
 // the given file. This is much faster than NewEngine for single-file operations.
 func NewEngineForFile(filePath string) (*Engine, error) {
+	return NewEngineForFileWithOptions(filePath, DefaultOptions())
+}
+
+// NewEngineForFileWithOptions is [NewEngineForFile] with explicit options.
+func NewEngineForFileWithOptions(filePath string, opts EngineOptions) (*Engine, error) {
 	absPath, err := filepath.Abs(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("resolving file path: %w", err)
 	}
-	return NewEngineWithOptions(filepath.Dir(absPath), DefaultOptions(), "file="+absPath)
+	return NewEngineWithOptions(filepath.Dir(absPath), opts, "file="+absPath)
 }
 
 // FuncContext bundles a function declaration with its surrounding context.

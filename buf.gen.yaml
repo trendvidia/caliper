@@ -1,4 +1,11 @@
 version: v2
+# proto/pxf is compiled but not generated. Its Go is
+# github.com/trendvidia/protos/pxf; a second generated copy would register
+# the same file twice, and a program that links both panics at startup.
+inputs:
+  - directory: .
+    paths:
+      - proto/caliper
 plugins:
   - local: protoc-gen-go
     out: .
