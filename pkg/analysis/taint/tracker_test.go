@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/trendvidia/caliper/pkg/analysis"
 )
@@ -320,5 +321,72 @@ func e(r *Request) { query(r.Input) }
 		if !slices.Equal(got, want) {
 			t.Fatalf("flows start at lines %v, want %v", got, want)
 		}
+	}
+}
+
+// TestCycles: a value that leads back to itself does not keep the analysis
+// from ending, and the flow is still found, once (#72).
+func TestCycles(t *testing.T) {
+	for name, body := range map[string]string{
+		"store":             "p := &r; _ = p; query(r.Input)",
+		"store in a loop":   "var s string; p := &s; for range 3 { *p = r.Input }; query(s)",
+		"phi":               "s := r.Input; for len(s) > 3 { s = s[1:] }; query(s)",
+		"two phis":          "s, u := r.Input, \"\"; for range 3 { s, u = u, s }; query(s)",
+		"two ways to a phi": "s := r.Input; if len(s) > 3 { s = s[1:] }; query(s)",
+	} {
+		t.Run(name, func(t *testing.T) {
+			engine, ipc := setupTaintProject(t, map[string]string{
+				"main.go": "package testpkg\n\ntype Request struct{ Input string }\n\nfunc query(q string) {}\n\nfunc handler(r *Request) { " + body + " }\n",
+			})
+			done := make(chan []TaintFlow, 1)
+			go func() {
+				done <- NewTracker(engine, ipc, TaintConfig{
+					Sources: []Source{{Package: "testpkg", Type: "Request"}},
+					Sinks:   []Sink{{Package: "testpkg", Function: "query", ArgIndex: -1}},
+				}).Analyze()
+			}()
+			select {
+			case flows := <-done:
+				if len(flows) != 1 {
+					t.Errorf("%d flows, want 1: %v", len(flows), flows)
+				}
+			case <-time.After(10 * time.Second):
+				panic("the analysis does not end") // ends the goroutine too
+			}
+		})
+	}
+}
+
+// TestTwoSources: two sources that meet in one value are two flows.
+func TestTwoSources(t *testing.T) {
+	engine, ipc := setupTaintProject(t, map[string]string{
+		"main.go": `package testpkg
+
+type Request struct{ Input string }
+
+func query(q string) {}
+
+func handler(
+	a *Request,
+	b *Request,
+	first bool,
+) {
+	s := a.Input
+	if first {
+		s = b.Input
+	}
+	query(s)
+}
+`,
+	})
+	var got []int
+	for _, flow := range NewTracker(engine, ipc, TaintConfig{
+		Sources: []Source{{Package: "testpkg", Type: "Request"}},
+		Sinks:   []Sink{{Package: "testpkg", Function: "query", ArgIndex: -1}},
+	}).Analyze() {
+		got = append(got, flow.Source.Line)
+	}
+	if want := []int{8, 9}; !slices.Equal(got, want) {
+		t.Errorf("flows start at lines %v, want %v", got, want)
 	}
 }

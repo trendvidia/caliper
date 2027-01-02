@@ -35,6 +35,9 @@ All notable user-visible changes to caliper. Format roughly follows
   analyzed. The MCP tools took it from the directory the server was started
   in, and now take it from the analyzed project first. Findings can appear in
   a project that has this block.
+- **`find_taint_flow` ends** (#72). It ran for ever, and used memory until the
+  MCP server died, when a tainted value was stored to a variable or changed in
+  a loop. A flow that can take two ways through an `if` is now one finding.
 - **Setting one `engine` field no longer turns off the others' defaults**
   (#65). With only `build_tags` set, `skip_generated` and `skip_cgo` were
   false, and findings in generated code appeared. Write `false` to get that.
