@@ -106,6 +106,12 @@ type taintState struct {
 	// visited records function/parameter pairs already analyzed.
 	visited map[taintedKey]bool
 
+	// followed records the values already followed from the current source.
+	// Values form cycles: a store is a referrer of the address it stores to,
+	// and a loop leads a phi back to itself. It starts empty for each source,
+	// because two sources can meet in one value.
+	followed map[ssa.Value]bool
+
 	// flows accumulates discovered taint flows.
 	flows []TaintFlow
 
@@ -177,6 +183,7 @@ func (t *Tracker) findSourcesInFunction(fn *ssa.Function, state *taintState) {
 				Kind:        "parameter",
 				Description: fmt.Sprintf("parameter %q of type %s", param.Name(), param.Type()),
 			}}
+			state.followed = make(map[ssa.Value]bool)
 			t.propagate(param, path, state, 0)
 		}
 	}
@@ -198,6 +205,7 @@ func (t *Tracker) findSourcesInFunction(fn *ssa.Function, state *taintState) {
 					Kind:        "field",
 					Description: fmt.Sprintf("field access on source type %s", fa.X.Type()),
 				}}
+				state.followed = make(map[ssa.Value]bool)
 				t.propagate(fa, path, state, 0)
 			}
 		}
@@ -283,11 +291,13 @@ func derefToStruct(typ types.Type) (*types.Struct, bool) {
 // --------------------------------------------------------------------------
 
 // propagate follows the tainted value forward through its referrers,
-// recording sink hits and expanding through call boundaries.
+// recording sink hits and expanding through call boundaries. It follows a
+// value once per source, by the first path that reaches it.
 func (t *Tracker) propagate(val ssa.Value, path []TaintStep, state *taintState, depth int) {
-	if depth > maxDepth {
+	if depth > maxDepth || state.followed[val] {
 		return
 	}
+	state.followed[val] = true
 
 	refs := val.Referrers()
 	if refs == nil {
