@@ -131,7 +131,7 @@ func TestMCP_SubPath_Engine(t *testing.T) {
 			t.Fatal(err)
 		}
 		release()
-		return e
+		return e.Engine
 	}
 	root := engine(dir)
 	first := engine(sub)

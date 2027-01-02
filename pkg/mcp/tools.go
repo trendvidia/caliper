@@ -73,7 +73,7 @@ or structural idioms across a codebase. For control-flow properties
 			},
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to search. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to search. Defaults to current working directory.",
 			},
 			"type_constraints": map[string]any{
 				"type":                 "object",
@@ -126,7 +126,7 @@ refactoring it, or to find all places affected by a type change.
 			},
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to search. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to search. Defaults to current working directory.",
 			},
 			"usage_kinds": map[string]any{
 				"type": "array",
@@ -192,7 +192,7 @@ Examples:
 			},
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 			"severity": map[string]any{
 				"type":        "string",
@@ -230,7 +230,7 @@ for it.
 		Properties: map[string]any{
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 			"func_pattern": map[string]any{
 				"type":        "string",
@@ -287,7 +287,7 @@ for it.
 		Properties: map[string]any{
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 			"check_blocking_under_lock": map[string]any{
 				"type":        "boolean",
@@ -322,7 +322,7 @@ for it.
 		Properties: map[string]any{
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 			"func_pattern": map[string]any{
 				"type":        "string",
@@ -394,7 +394,7 @@ for it.
 			},
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 			"quantifier": map[string]any{
 				"type":        "string",
@@ -451,7 +451,7 @@ across the codebase. Always use preview mode first to verify the changes.`,
 			},
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to transform. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to transform. Defaults to current working directory.",
 			},
 			"type_constraints": map[string]any{
 				"type":                 "object",
@@ -520,7 +520,7 @@ refactoring that involves changing how functions are called.`,
 			},
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to transform. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to transform. Defaults to current working directory.",
 			},
 			"preview": map[string]any{
 				"type":        "boolean",
@@ -566,7 +566,7 @@ and want to auto-fix them. Always preview first.`,
 			},
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file. Defaults to current working directory.",
 			},
 			"preview": map[string]any{
 				"type":        "boolean",
@@ -672,7 +672,7 @@ for it.
 		Properties: map[string]any{
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 		},
 	},
@@ -706,7 +706,7 @@ for it.
 		Properties: map[string]any{
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 			"use_taint_tracking": map[string]any{
 				"type":        "boolean",
@@ -749,7 +749,7 @@ for it.
 		Properties: map[string]any{
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 		},
 	},
@@ -793,7 +793,7 @@ for it.
 		Properties: map[string]any{
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 		},
 	},
@@ -834,7 +834,7 @@ for it.
 		Properties: map[string]any{
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 			"flag_todo": map[string]any{
 				"type":        "boolean",
@@ -891,7 +891,7 @@ vulnerabilities, or tracing untrusted data flow.
 			},
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 		},
 		Required: []string{"source_type", "sink_function"},
@@ -927,7 +927,7 @@ refactoring, or auditing call patterns.
 			},
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 			"algorithm": map[string]any{
 				"type":        "string",
@@ -965,7 +965,7 @@ organization-specific code policies.`,
 			},
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 			"rule": map[string]any{
 				"type":        "string",
@@ -1007,7 +1007,7 @@ before acting on them.`,
 			},
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to load. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to load. Defaults to current working directory.",
 			},
 		},
 		Required: []string{"file", "line", "kind"},
@@ -1046,7 +1046,7 @@ interface compliance across a codebase.
 			},
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to load. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to load. Defaults to current working directory.",
 			},
 		},
 		Required: []string{"type_name", "interface_name"},
@@ -1083,7 +1083,7 @@ for it.
 		Properties: map[string]any{
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 		},
 	},
@@ -1126,7 +1126,7 @@ for it.
 		Properties: map[string]any{
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 			"include_dropped": map[string]any{
 				"type":        "boolean",
@@ -1166,7 +1166,7 @@ for it.
 		Properties: map[string]any{
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 		},
 	},
@@ -1227,7 +1227,7 @@ for it.
 			},
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 			"include_constructed": map[string]any{
 				"type":        "boolean",
@@ -1281,7 +1281,7 @@ for it.
 			},
 			"path": map[string]any{
 				"type":        "string",
-				"description": "File or directory to analyze. Defaults to current working directory.",
+				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
 			"exported_only": map[string]any{
 				"type":        "boolean",

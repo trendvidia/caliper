@@ -159,10 +159,7 @@ func (d *diagReader) logExit() {
 func (s *Server) cachedHandler(toolName string, fn mcpserver.ToolHandlerFunc) mcpserver.ToolHandlerFunc {
 	return func(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 		args := req.GetArguments()
-		path := pathFromArgs(args)
-		if path == "" {
-			path = s.cfg.DefaultPath()
-		}
+		path := s.defaultPath(pathFromArgs(args))
 		if toolName == explainMatchTool.Name {
 			path = stringParam(req, "file") // it loads the file's package, not the path
 		}
