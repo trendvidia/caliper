@@ -35,6 +35,14 @@ All notable user-visible changes to caliper. Format roughly follows
   analyzed. The MCP tools took it from the directory the server was started
   in, and now take it from the analyzed project first. Findings can appear in
   a project that has this block.
+- **`find_taint_flow` finds values that are changed on the way** (#79):
+  concatenated, converted, returned, captured by a function literal, passed to
+  a variadic function, or passed through a library such as `fmt.Sprintf`. It
+  found only values that reached the sink as they were. Expect findings that
+  were missed before, also for values that were escaped first. A value for a
+  placeholder of an SQL query is not reported, and nor are flows that start
+  inside a dependency. An answer with no findings carries a `note` that says
+  what is not followed.
 - **`find_taint_flow` ends** (#72). It ran for ever, and used memory until the
   MCP server died, when a tainted value was stored to a variable or changed in
   a loop. A flow that can take two ways through an `if` is now one finding.
