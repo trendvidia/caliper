@@ -250,6 +250,7 @@ func (s *Server) registerTools() {
 	addRO(findGoroutineLeakTool, s.handleFindGoroutineLeak)
 	addRO(findSQLInjectionTool, s.handleFindSQLInjection)
 	addRO(findRaceConditionTool, s.handleFindRaceCondition)
+	addRO(findUnlockedFieldTool, s.handleFindUnlockedField)
 	addRO(findContextMisuseTool, s.handleFindContextMisuse)
 	addRO(findTaintFlowTool, s.handleFindTaintFlow)
 	addRO(findCallSitesTool, s.handleFindCallSites)

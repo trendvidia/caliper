@@ -36,6 +36,8 @@ func ByKind(kind string) Template {
 		return &SliceAppendRace{}
 	case "sql_injection":
 		return &SQLInjection{}
+	case "unlocked_field":
+		return &UnlockedField{}
 	}
 	return nil
 }
@@ -43,7 +45,8 @@ func ByKind(kind string) Template {
 // DefaultKinds is the canonical "run on every commit / PR" rule set.
 // Excludes rules that need parameters (resource_leak), exploration-only
 // tools (find_pattern, find_type_usage), and aliases (blocking_under_lock
-// is the same template as lock_violation under a different name).
+// is the same template as lock_violation under a different name), and
+// unlocked_field, which is too often wrong to run unasked (#52).
 //
 // Stable: external CI integrations (cmd/caliper-analyze with no
 // --rules flag) consume this list as their default. Adding a kind to

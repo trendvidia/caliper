@@ -97,3 +97,31 @@ func describes(t *testing.T, says string) {
 		t.Errorf("the description no longer says %q", says)
 	}
 }
+
+// TestMCP_FindUnlockedField: the shape find_race_condition disclaims above is
+// what this tool is for.
+func TestMCP_FindUnlockedField(t *testing.T) {
+	srv, err := NewServer("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := setupMCPProject(t, map[string]string{"code.go": `package testpkg
+
+import "sync"
+
+type T struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (t *T) Add()     { t.mu.Lock(); defer t.mu.Unlock(); t.n++ }
+func (t *T) Get() int { return t.n }
+`})
+	result, err := srv.handleFindUnlockedField(context.Background(), makeRequest(map[string]any{"path": dir}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total := resultJSON(t, result)["total"].(float64); total != 1 {
+		t.Errorf("%v findings, want 1", total)
+	}
+}

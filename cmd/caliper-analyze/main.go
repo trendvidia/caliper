@@ -20,6 +20,7 @@
 //
 // `--workspace` defaults to the current working directory.
 // `--rules` defaults to templates.DefaultKinds (the curated PR rule set).
+// unlocked_field is not in it, and runs only when named.
 // `--format` defaults to "sarif"; "json" emits the raw []templates.Finding.
 //
 // The workspace must be a buildable Go module (go.mod plus sources). The

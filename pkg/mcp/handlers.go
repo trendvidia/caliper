@@ -910,7 +910,21 @@ func (s *Server) handleFindRaceCondition(ctx context.Context, req mcpsdk.CallToo
 // noRaceNote goes with an empty find_race_condition answer, which otherwise
 // reads as "no races here" (#52).
 const noRaceNote = "Not proof of no races: this checks only variables a go func() closure shares with the function that starts it. " +
-	"It does not check fields shared across methods, go on a named function, goroutines racing only each other, or package variables. Run go test -race too."
+	"It does not check fields shared across methods (find_unlocked_field does), go on a named function, goroutines racing only each other, or package variables. Run go test -race too."
+
+func (s *Server) handleFindUnlockedField(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
+	path := stringParam(req, "path")
+	path = s.defaultPath(path)
+
+	engine, release, err := s.getEngine(path)
+	if err != nil {
+		return errorResult("Failed to load packages: %v", err), nil
+	}
+	defer release()
+
+	findings := s.runTemplate(path, engine, &templates.UnlockedField{})
+	return s.findingsResult(findings, req), nil
+}
 
 func (s *Server) handleFindContextMisuse(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 	path := stringParam(req, "path")

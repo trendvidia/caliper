@@ -5,6 +5,14 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ## Unreleased
 
+### Added
+
+- **`find_unlocked_field`** (#52): a struct field that is written with the
+  struct's mutex held and read without it in an exported function, one
+  finding per field. It is opt-in. `caliper-analyze` runs it only with
+  `--rules unlocked_field`, because on real code about one field in four was
+  a race and the rest were safe for reasons the code does not show.
+
 ### Fixed
 
 - **`find_goroutine_leak` asks whether the loop can end** (#54). A loop
