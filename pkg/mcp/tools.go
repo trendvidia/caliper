@@ -638,15 +638,21 @@ var findGoroutineLeakTool = mcpsdk.Tool{
 	Name: "find_goroutine_leak",
 	Description: `Find goroutines that may never terminate, causing goroutine leaks.
 
-A goroutine leak occurs when a goroutine is started but has no way to
-terminate — no channel close, no context cancellation, no return path.
-Leaked goroutines consume memory and scheduling resources indefinitely.
+Reports a go func() that holds an endless loop nothing can leave. A return,
+a break, goto or continue that goes outside the loop, or a call that does not
+come back (panic, os.Exit, runtime.Goexit, a logger's Fatal) leaves it.
+Receiving from a channel does not: a loop around <-ticker.C runs for the
+life of the program, which may be what was meant.
 
 WHAT IT CATCHES:
-  - go func() with an infinite loop and no exit mechanism
-  - go func() waiting on a channel that is never closed
-  - go func() without select on context.Done()
-  - Goroutines started without any termination signal
+  - for { work() } with no way out
+  - for { <-ticker.C; work() } with no way out
+  - break inside a select or switch, which leaves only the select or switch
+
+WHAT IT DOES NOT CATCH:
+  - A goroutine started on a named function or method: go w.run()
+  - A goroutine blocked forever on a channel, a lock or a WaitGroup
+  - A loop whose way out is never taken, such as a done channel nobody closes
 
 USE THIS TOOL WHEN: reviewing concurrent code, investigating memory leaks,
 or auditing goroutine lifecycle management.

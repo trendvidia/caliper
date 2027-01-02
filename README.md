@@ -80,7 +80,7 @@ Caliper exposes 26 MCP tools across seven categories.
 | Tool | Description |
 |---|---|
 | `find_race_condition` | Data races from goroutine closure captures, with sync.WaitGroup/Once/channel/mutex awareness |
-| `find_goroutine_leak` | Goroutines with infinite loops but no termination mechanism |
+| `find_goroutine_leak` | Goroutines with an endless loop that nothing can leave |
 | `find_slice_append_race` | Concurrent `append` to shared slices (silent data corruption) |
 
 ### Security
