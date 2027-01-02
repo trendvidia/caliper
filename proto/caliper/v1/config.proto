@@ -23,7 +23,8 @@ message Config {
   // Defaults sets default parameter values for tool calls.
   DefaultsConfig defaults = 4;
 
-  // Patterns lists paths to .gcl pattern files. Supports globs.
+  // Patterns lists paths to .gcl pattern files, relative to this config.
+  // Supports globs.
   repeated string patterns = 5;
 
   // Infallible extends find_unchecked_error's allowlist with project-local

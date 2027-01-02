@@ -79,7 +79,7 @@
 - [x] Structured diff output — return unified diffs that LLMs can review before applying
 - [x] Progress notifications for large codebases (MCP progress tokens)
 - [x] Caching — reuse parsed packages across tool calls within a session
-- [x] Configurable severity levels and rule sets via `.caliper.yaml`
+- [x] Configurable severity levels and rule sets via `.caliper.pxf`
 
 ### Pattern Language
 - [x] Pattern file format (`.gcl`) for reusable, shareable patterns

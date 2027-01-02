@@ -15,6 +15,10 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Fixed
 
+- **`run_patterns` takes `patterns` from the analyzed project's config** (#70).
+  It read only the config where the server was started. Each path in the list
+  is now relative to the config it is in. It was relative to the directory
+  analyzed, so a list did not work for a call on a subdirectory.
 - **The `engine` block of `.caliper.pxf` is applied** (#65).
   `caliper-analyze` ignored it, so code behind a tag in `build_tags` was not
   analyzed. The MCP tools took it from the directory the server was started

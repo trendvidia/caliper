@@ -18,7 +18,8 @@ import (
 
 // Config wraps the protobuf config message with convenience methods.
 type Config struct {
-	pb *pb.Config
+	pb  *pb.Config
+	dir string // of the file it was read from, "" if there was none
 }
 
 // Load reads .caliper.pxf from the given directory or any parent
@@ -39,7 +40,7 @@ func Load(dir string) (*Config, error) {
 	if _, err := pxf.UnmarshalFull(data, &msg); err != nil {
 		return nil, err
 	}
-	return &Config{pb: &msg}, nil
+	return &Config{pb: &msg, dir: filepath.Dir(path)}, nil
 }
 
 // findConfigFile walks up from dir looking for .caliper.pxf.
@@ -192,6 +193,20 @@ func (c *Config) Infallible() *pb.Infallible {
 		return nil
 	}
 	return c.pb.Infallible
+}
+
+// Dir returns the directory of the file the config was read from, or "" if no
+// file was found. Relative paths in the config start there.
+func (c *Config) Dir() string {
+	if c == nil {
+		return ""
+	}
+	return c.dir
+}
+
+// HasPatterns reports whether the config lists .gcl pattern files.
+func (c *Config) HasPatterns() bool {
+	return c != nil && len(c.pb.GetPatterns()) > 0
 }
 
 // GCLPatterns returns the configured .gcl pattern file paths, resolved

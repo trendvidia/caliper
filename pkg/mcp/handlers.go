@@ -796,12 +796,18 @@ func (s *Server) handleListEquivalences(ctx context.Context, req mcpsdk.CallTool
 // --------------------------------------------------------------------------
 
 // gclPaths returns the pattern files run_patterns loads: the one named in the
-// call, or else those the config lists.
+// call, or else those listed in the config of the project absPath is in, or in
+// the server's own if the project lists none. A list is relative to the config
+// it is in.
 func (s *Server) gclPaths(gclFile, absPath string) []string {
 	if gclFile != "" {
 		return []string{gclFile}
 	}
-	return s.cfg.GCLPatterns(absPath)
+	cfg := s.projectConfig(absPath)
+	if !cfg.HasPatterns() {
+		cfg = s.cfg
+	}
+	return cfg.GCLPatterns(cfg.Dir())
 }
 
 func (s *Server) handleRunPatterns(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -823,7 +829,7 @@ func (s *Server) handleRunPatterns(ctx context.Context, req mcpsdk.CallToolReque
 	}
 	gclPaths := s.gclPaths(gclFile, absPath)
 	if len(gclPaths) == 0 {
-		return errorResult("No .gcl files specified. Provide gcl_file parameter or configure patterns in .caliper.yaml."), nil
+		return errorResult("No .gcl files to run. Pass gcl_file, or list files that exist under patterns in the project's .caliper.pxf."), nil
 	}
 
 	var allFindings []map[string]any

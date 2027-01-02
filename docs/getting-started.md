@@ -369,6 +369,17 @@ The first three apply to `caliper-analyze` and to the MCP tools. They come from
 the config of the project analyzed. If that has no `engine` block, the MCP tools
 use the one where the server was started.
 
+### Listing pattern files
+
+```
+patterns = ["patterns/*.gcl"]
+```
+
+`run_patterns` runs these files when a call gives no `gcl_file`. The list comes
+from the config of the project analyzed. If that has none, it comes from the
+config where the server was started. Each path is relative to the config that
+lists it. `caliper-analyze` does not run pattern files.
+
 ### Extending the unchecked-error allowlist
 
 `find_unchecked_error` ships with a small built-in allowlist of stdlib APIs
