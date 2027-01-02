@@ -22,16 +22,27 @@ import (
 // Engine is the core analysis engine. It loads Go packages with full
 // type information and provides access to ASTs, type checker, and SSA.
 type Engine struct {
-	fset    *token.FileSet
-	pkgs    []*packages.Package
-	failed  []*packages.Package
-	opts    EngineOptions
-	ipcOnce sync.Once
-	ipc     *InterProceduralContext
-	ipcErr  error
+	fset   *token.FileSet
+	pkgs   []*packages.Package
+	failed []*packages.Package
+	opts   EngineOptions
+
+	// The SSA program is most of what a call graph costs, in time and in
+	// memory, so the graphs of all algorithms are built from one (#74).
+	programOnce sync.Once
+	program     *InterProceduralContext // without a graph
+	programErr  error
+	ipcMu       sync.Mutex
+	ipcs        map[CallGraphAlgorithm]ipcResult
 
 	genOnce   sync.Once
 	generated map[string]bool
+}
+
+// ipcResult is what InterProceduralWith returns for an algorithm.
+type ipcResult struct {
+	ipc *InterProceduralContext
+	err error
 }
 
 // pathRemap maps system GOROOT paths back to fork paths in output.
@@ -771,11 +782,25 @@ func (e *Engine) InterProcedural() (*InterProceduralContext, error) {
 }
 
 // InterProceduralWith returns the inter-procedural context using the
-// specified call graph algorithm. Only the first call builds the context;
-// subsequent calls return the cached result regardless of algorithm.
+// specified call graph algorithm. The first call for an algorithm builds its
+// graph, and later ones return the same context. The contexts of an engine
+// have a graph each and share one SSA program.
 func (e *Engine) InterProceduralWith(algo CallGraphAlgorithm) (*InterProceduralContext, error) {
-	e.ipcOnce.Do(func() {
-		e.ipc, e.ipcErr = BuildInterProceduralContext(e, algo)
+	e.programOnce.Do(func() {
+		e.program, e.programErr = buildProgram(e)
 	})
-	return e.ipc, e.ipcErr
+	if e.programErr != nil {
+		return nil, e.programErr
+	}
+	e.ipcMu.Lock()
+	defer e.ipcMu.Unlock()
+	r, ok := e.ipcs[algo]
+	if !ok {
+		r.ipc, r.err = e.program.withCallGraph(algo)
+		if e.ipcs == nil {
+			e.ipcs = make(map[CallGraphAlgorithm]ipcResult)
+		}
+		e.ipcs[algo] = r
+	}
+	return r.ipc, r.err
 }

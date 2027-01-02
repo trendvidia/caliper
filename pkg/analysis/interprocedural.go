@@ -5,7 +5,7 @@
 //
 // This file provides the call graph infrastructure needed for cross-function
 // analysis: taint tracking, call-site matching, and rule chaining. The
-// InterProceduralContext is built once from an Engine and cached for reuse
+// InterProceduralContext is built once per algorithm from an Engine and cached for reuse
 // across multiple tool calls.
 package analysis
 
@@ -45,8 +45,9 @@ const (
 )
 
 // InterProceduralContext holds the SSA program and call graph for
-// cross-function analyses. It is built once from an Engine and shared
-// across all inter-procedural templates and tools.
+// cross-function analyses. An Engine builds one for each algorithm that is
+// asked for, all over one Program, and shares them across all
+// inter-procedural templates and tools.
 type InterProceduralContext struct {
 	Engine    *Engine
 	Program   *ssa.Program
@@ -85,7 +86,19 @@ type CallSite struct {
 // BuildInterProceduralContext constructs the SSA program and call graph
 // from an Engine. The call graph algorithm can be selected; CHA is the
 // default and works on library code without a main function.
+//
+// It builds both anew. [Engine.InterProceduralWith] keeps them.
 func BuildInterProceduralContext(engine *Engine, algo CallGraphAlgorithm) (ipc *InterProceduralContext, err error) {
+	program, err := buildProgram(engine)
+	if err != nil {
+		return nil, err
+	}
+	return program.withCallGraph(algo)
+}
+
+// buildProgram constructs the SSA program of engine, in a context that has no
+// call graph yet.
+func buildProgram(engine *Engine) (*InterProceduralContext, error) {
 	// Build SSA program from all loaded packages.
 	prog, ssaPkgs, skipped := createProgram(engine, ssa.SanityCheckFunctions)
 
@@ -112,20 +125,24 @@ func BuildInterProceduralContext(engine *Engine, algo CallGraphAlgorithm) (ipc *
 		return nil, fmt.Errorf("no SSA packages built")
 	}
 
-	// Build call graph using the selected algorithm.
-	cg, usedAlgo, err := buildCallGraph(prog, nonNil, algo)
+	return &InterProceduralContext{
+		Engine:  engine,
+		Program: prog,
+		SSAPkgs: nonNil,
+		Skipped: skipped,
+	}, nil
+}
+
+// withCallGraph returns a copy of ipc, over the same program, with the call
+// graph of the selected algorithm.
+func (ipc *InterProceduralContext) withCallGraph(algo CallGraphAlgorithm) (*InterProceduralContext, error) {
+	cg, usedAlgo, err := buildCallGraph(ipc.Program, ipc.SSAPkgs, algo)
 	if err != nil {
 		return nil, fmt.Errorf("building call graph: %w", err)
 	}
-
-	return &InterProceduralContext{
-		Engine:    engine,
-		Program:   prog,
-		SSAPkgs:   nonNil,
-		CallGraph: cg,
-		Algorithm: usedAlgo,
-		Skipped:   skipped,
-	}, nil
+	with := *ipc
+	with.CallGraph, with.Algorithm = cg, usedAlgo
+	return &with, nil
 }
 
 // createProgram creates the SSA program and a package for everything the

@@ -57,6 +57,11 @@ All notable user-visible changes to caliper. Format roughly follows
 - **`find_taint_flow` ends** (#72). It ran for ever, and used memory until the
   MCP server died, when a tainted value was stored to a variable or changed in
   a loop. A flow that can take two ways through an `if` is now one finding.
+- **`find_call_sites` uses the `algorithm` it is called with** (#74). It used
+  the one of the first call that built a call graph, `find_taint_flow`
+  included. In the library, `Engine.InterProceduralWith` now returns a context
+  for each algorithm, where it returned the first one for all. They share one
+  SSA program, so another algorithm costs little.
 - **Setting one `engine` field no longer turns off the others' defaults**
   (#65). With only `build_tags` set, `skip_generated` and `skip_cgo` were
   false, and findings in generated code appeared. Write `false` to get that.

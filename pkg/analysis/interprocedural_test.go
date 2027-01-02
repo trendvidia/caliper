@@ -4,6 +4,7 @@
 package analysis
 
 import (
+	"go/types"
 	"os"
 	"path/filepath"
 	"strings"
@@ -302,6 +303,78 @@ func f() {}
 	}
 	if ipc1 != ipc2 {
 		t.Error("expected same cached InterProceduralContext on second call")
+	}
+}
+
+// algorithmSource calls close through an interface that holds only a *b. CHA
+// takes it for a call of each type's method; VTA knows better.
+const algorithmSource = `package testpkg
+
+type closer interface{ Close() }
+type a struct{}
+type b struct{}
+
+func (*a) Close() {}
+func (*b) Close() {}
+
+func direct(x *a) { x.Close() }
+func through()    { var c closer = &b{}; c.Close() }
+`
+
+// TestInterProceduralWith_Algorithm: a call gets the algorithm it asks for,
+// whatever was asked for before, and the program is built once (#74).
+func TestInterProceduralWith_Algorithm(t *testing.T) {
+	callers := map[CallGraphAlgorithm]int{AlgoCHA: 2, AlgoVTA: 1}
+	for _, order := range [][]CallGraphAlgorithm{{AlgoCHA, AlgoVTA, AlgoRTA, AlgoCHA}, {AlgoRTA, AlgoVTA, AlgoCHA, AlgoVTA}} {
+		engine := setupMultiFileProject(t, map[string]string{"a.go": algorithmSource})
+		got := make(map[CallGraphAlgorithm]*InterProceduralContext)
+		var program *ssa.Program
+		for _, algo := range order {
+			ipc, err := engine.InterProceduralWith(algo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ipc.Algorithm != algo {
+				t.Errorf("order %v: asked for %d, got %d", order, algo, ipc.Algorithm)
+			}
+			if program != nil && ipc.Program != program {
+				t.Errorf("order %v: %d has a program of its own", order, algo)
+			}
+			if got[algo] != nil && got[algo] != ipc {
+				t.Errorf("order %v: %d was built twice", order, algo)
+			}
+			program, got[algo] = ipc.Program, ipc
+		}
+		for algo, want := range callers {
+			ptr := types.NewPointer(engine.Packages()[0].Types.Scope().Lookup("a").Type())
+			method := program.LookupMethod(ptr, engine.Packages()[0].Types, "Close")
+			if n := len(got[algo].CallersOf(method)); n != want {
+				t.Errorf("order %v: %d callers of (*a).Close with %d, want %d", order, n, algo, want)
+			}
+		}
+	}
+}
+
+// TestInterProceduralWith_AfterFailure: an algorithm that fails leaves the
+// program fit for the others. RTA fails on generic code (#86); once it does
+// not, this needs another way to fail.
+func TestInterProceduralWith_AfterFailure(t *testing.T) {
+	engine := setupMultiFileProject(t, map[string]string{"a.go": `package testpkg
+
+func box[T any](v T) any { return []T{v} }
+
+var X = box(1)
+`})
+	if _, err := engine.InterProceduralWith(AlgoRTA); err == nil {
+		t.Fatal("RTA did not fail, so this tests nothing")
+	}
+	for _, algo := range []CallGraphAlgorithm{AlgoCHA, AlgoVTA} {
+		if ipc, err := engine.InterProceduralWith(algo); err != nil || ipc.Algorithm != algo {
+			t.Errorf("%d after RTA failed: %v, %v", algo, ipc, err)
+		}
+	}
+	if _, err := engine.InterProceduralWith(AlgoRTA); err == nil {
+		t.Error("the second call for RTA has no error")
 	}
 }
 
