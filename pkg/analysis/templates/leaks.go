@@ -59,7 +59,7 @@ func (rl *ResourceLeak) Analyze(ctx *TemplateContext) []Finding {
 			}
 
 			// Step 2: Determine the variable that holds the resource.
-			resourceVar := findResourceVar(node, bindings)
+			resourceVar := findResourceVar(node)
 			if resourceVar == "" {
 				continue
 			}
@@ -127,28 +127,16 @@ func (rl *ResourceLeak) buildReleasePredicate(resourceVar string) cfg.NodePredic
 // Helpers
 // --------------------------------------------------------------------------
 
-// findResourceVar extracts the variable name holding the acquired resource.
-// For "f, err := os.Open(path)", this returns "f".
-// For "$x.Lock()", this returns the bound value of $x.
-func findResourceVar(node ast.Node, bindings *patterns.Bindings) string {
-	if bindings != nil {
-		// Check if there's a metavar that looks like the receiver.
-		for _, b := range *bindings {
-			if ident, ok := b.Node.(*ast.Ident); ok {
-				return ident.Name
-			}
-		}
-	}
-
-	// Try to extract from assignment context.
+// findResourceVar returns the variable that holds the acquired resource: "f"
+// for "f, err := os.Open(path)". It returns "" if that is not a plain
+// variable, as in "s.f, err = os.Open(path)", which keeps the resource for
+// longer than the function runs.
+func findResourceVar(node ast.Node) string {
 	if assign, ok := node.(*ast.AssignStmt); ok {
-		if len(assign.Lhs) > 0 {
-			if ident, ok := assign.Lhs[0].(*ast.Ident); ok {
-				return ident.Name
-			}
+		if ident, ok := assign.Lhs[0].(*ast.Ident); ok && ident.Name != "_" {
+			return ident.Name
 		}
 	}
-
 	return ""
 }
 

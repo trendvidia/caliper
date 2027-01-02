@@ -152,7 +152,7 @@ func TestMCP_FilePath(t *testing.T) {
 		{"find_pattern", s.handleFindPattern, closes},
 		{"find_pattern negative", s.handleFindPattern, map[string]any{"pattern": "$x.Close()", "negative": true}},
 		{"find_type_usage", s.handleFindTypeUsage, map[string]any{"type_name": "*os.File"}},
-		{"find_resource_leak", s.handleFindResourceLeak, map[string]any{"acquire_pattern": "$f, err := os.Open($x)", "release_method": "Close"}},
+		{"find_resource_leak", s.handleFindResourceLeak, map[string]any{"acquire_pattern": "$f, $err := os.Open($x)", "release_method": "Close"}},
 		{"find_unchecked_error", s.handleFindUncheckedError, nil},
 		{"find_error_swallow", s.handleFindErrorSwallow, nil},
 		{"find_lock_violation", s.handleFindLockViolation, nil},
@@ -172,8 +172,7 @@ func TestMCP_FilePath(t *testing.T) {
 		{"find_stale_capture", s.handleFindStaleCapture, map[string]any{"capture_method": "Start", "reread_method": "Stop"}},
 		{"apply_transform", s.handleApplyTransform, map[string]any{"match": "$x.Close()", "replace": "$x.Sync()"}},
 		{"migrate_api", s.handleMigrateAPI, map[string]any{"rules": []any{map[string]any{"old": "$x.Close()", "new": "$x.Sync()"}}}},
-		// err is not $err because of #87
-		{"add_missing_cleanup", s.handleAddMissingCleanup, map[string]any{"acquire_pattern": "$f, err := os.Open($x)", "release_method": "Close"}},
+		{"add_missing_cleanup", s.handleAddMissingCleanup, map[string]any{"acquire_pattern": "$f, $err := os.Open($x)", "release_method": "Close"}},
 	}
 	for _, tool := range tools {
 		t.Run(tool.name, func(t *testing.T) {
@@ -279,7 +278,7 @@ func leakX() error {
 func TestMCP_FilePath_Apply(t *testing.T) {
 	rewrite := map[string]any{"match": "$x.Close()", "replace": "$x.Sync()"}
 	migrate := map[string]any{"rules": []any{map[string]any{"old": "$x.Close()", "new": "$x.Sync()"}}}
-	cleanup := map[string]any{"acquire_pattern": "$f, err := os.Open($x)", "release_method": "Close"}
+	cleanup := map[string]any{"acquire_pattern": "$f, $err := os.Open($x)", "release_method": "Close"}
 	for name, args := range map[string]map[string]any{"apply_transform": rewrite, "migrate_api": migrate, "add_missing_cleanup": cleanup} {
 		t.Run(name, func(t *testing.T) {
 			source := map[string]string{
@@ -355,5 +354,9 @@ func TestMCP_FilePath_StdlibFork(t *testing.T) {
 		if got, _ := callPath(t, tool, path); !strings.Contains(got, `"file":"`+file) {
 			t.Errorf("%s: %s", path, got)
 		}
+	}
+	tool.args["replace"] = "missing{$x}"
+	if got, _ := callPath(t, tool, file); !strings.Contains(got, file+":") || !strings.Contains(got, "undefined: missing") {
+		t.Errorf("a replacement that does not compile: %s", got)
 	}
 }

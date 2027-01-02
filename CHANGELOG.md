@@ -14,6 +14,8 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Added
 
+- **`allow_errors` for the transform tools** (#93), to write code that does not
+  compile yet, as in a rename made in steps.
 - **`find_unlocked_field`** (#52): a struct field that is written with the
   struct's mutex held and read without it in an exported function, one
   finding per field. It is opt-in. `caliper-analyze` runs it only with
@@ -22,6 +24,19 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Fixed
 
+- **A transform does not write code that does not compile** (#93).
+  `apply_transform`, `migrate_api` and `add_missing_cleanup` check the result
+  in memory first. If it has a compile error they write nothing and list the
+  errors; a preview lists them too. Only the packages under `path` are
+  checked, without test files. They also write all files or none. In the
+  library, `Apply` returns a `CompileError` then, unless `AllowErrors` is set.
+- **The diff of a transform is what is written** (#93). It could leave out the
+  rest of a changed line, such as the `defer` before a call. The preview of
+  `migrate_api` shows the changed imports, and rules that build on each other.
+- **`add_missing_cleanup` closes the resource** (#87). With a pattern such as
+  `$f, $err := os.Open($x)` it could write `defer err.Close()`, at random.
+  `find_resource_leak` could look for the wrong variable in the same way. A
+  resource that is stored in a field is no longer reported.
 - **The MCP tools take a file as `path`** (#73), as their descriptions said.
   It failed with "not a directory". The file's directory is analyzed, and only
   what is in the file is reported, or written by a transform. A taint flow is

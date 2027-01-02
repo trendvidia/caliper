@@ -7,16 +7,16 @@ import (
 	"bytes"
 	"fmt"
 	"go/ast"
-	"go/format"
 	"go/printer"
 	"go/token"
 	"go/types"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
 	"golang.org/x/tools/go/ast/astutil"
-	"golang.org/x/tools/imports"
 
 	"github.com/trendvidia/caliper/pkg/analysis"
 	"github.com/trendvidia/caliper/pkg/analysis/patterns"
@@ -38,12 +38,20 @@ type Result struct {
 	Files   int      `json:"files_affected"`
 	Total   int      `json:"total_changes"`
 	Preview bool     `json:"preview"` // true if no changes were written
+
+	// CompileErrors are those the changed code has. The code had none: a
+	// package with errors is not transformed.
+	CompileErrors []string `json:"compile_errors,omitempty"`
+
+	edits []edit // in the order of the file names
 }
 
 // Rewriter applies pattern-based transformations.
 type Rewriter struct {
 	// InFile, if set, limits the changes to the files it reports true for.
 	InFile func(file string) bool
+	// AllowErrors makes Apply write code that does not compile.
+	AllowErrors bool
 
 	match   *patterns.Pattern
 	replace *patterns.Pattern
@@ -72,46 +80,51 @@ func (rw *Rewriter) Preview() (*Result, error) {
 	return rw.run(true)
 }
 
-// Apply executes the transformation and writes files.
+// Apply executes the transformation and writes files. If the changed code does
+// not compile it writes none and returns a [*CompileError], unless
+// AllowErrors is set.
 func (rw *Rewriter) Apply() (*Result, error) {
 	return rw.run(false)
 }
 
 func (rw *Rewriter) run(preview bool) (*Result, error) {
-	result := &Result{Preview: preview}
-	filesAffected := make(map[string]bool)
+	changes, files, undo := rw.rewrite()
+	defer undo()
+	edits, err := printFiles(rw.engine, files)
+	if err != nil {
+		return nil, err
+	}
+	return finish(rw.engine, &Result{Changes: changes, Preview: preview, edits: edits}, rw.AllowErrors)
+}
 
+// rewrite replaces the matches in the syntax of the engine, and returns the
+// changed files by their name. The engine outlives the transformation, so undo
+// has to be called once they are printed.
+func (rw *Rewriter) rewrite() (changes []Change, files map[string]*ast.File, undo func()) {
+	files = make(map[string]*ast.File)
+	var undos []func()
 	for _, pkg := range rw.engine.Packages() {
 		for _, file := range pkg.Syntax {
 			filename := rw.engine.LocationOf(file.Pos()).File
 			if rw.InFile != nil && !rw.InFile(filename) {
 				continue
 			}
-			changes := rw.transformFile(file, pkg.TypesInfo, filename, !preview)
-
-			if len(changes) > 0 {
-				filesAffected[filename] = true
-				for i := range changes {
-					changes[i].Applied = !preview
-				}
-				result.Changes = append(result.Changes, changes...)
-
-				if !preview {
-					if err := rw.writeFile(filename, file); err != nil {
-						return nil, fmt.Errorf("writing %s: %w", filename, err)
-					}
-				}
+			if c, undo := rw.transformFile(file, pkg.TypesInfo, filename); len(c) > 0 {
+				changes = append(changes, c...)
+				files[filename] = file
+				undos = append(undos, undo)
 			}
 		}
 	}
-
-	result.Files = len(filesAffected)
-	result.Total = len(result.Changes)
-	return result, nil
+	return changes, files, func() {
+		for _, undo := range undos {
+			undo()
+		}
+	}
 }
 
-func (rw *Rewriter) transformFile(file *ast.File, info *types.Info, filename string, apply bool) []Change {
-	var changes []Change
+func (rw *Rewriter) transformFile(file *ast.File, info *types.Info, filename string) (changes []Change, undo func()) {
+	var before, after []ast.Node // what was replaced, and by what
 
 	astutil.Apply(file, func(c *astutil.Cursor) bool {
 		n := c.Node()
@@ -124,34 +137,37 @@ func (rw *Rewriter) transformFile(file *ast.File, info *types.Info, filename str
 			return true
 		}
 
-		// Capture the "before" text.
-		before := nodeText(rw.engine.Fset(), n)
-
 		// Build the replacement node using bindings.
 		replacement := rw.buildReplacement(bindings)
 		if replacement == nil {
 			return true
 		}
 
-		after := nodeText(rw.engine.Fset(), replacement)
-
-		pos := rw.engine.Fset().Position(n.Pos())
 		changes = append(changes, Change{
 			File:   filename,
-			Line:   pos.Line,
-			Before: before,
-			After:  after,
+			Line:   rw.engine.Fset().Position(n.Pos()).Line,
+			Before: nodeText(rw.engine.Fset(), n),
+			After:  nodeText(rw.engine.Fset(), replacement),
 		})
-
-		// Replace the node in the AST when applying.
-		if apply {
-			c.Replace(replacement)
-		}
+		before, after = append(before, n), append(after, replacement)
+		c.Replace(replacement)
 
 		return false // don't recurse into matched/replaced node
 	}, nil)
 
-	return changes
+	return changes, func() {
+		// The same walk meets the replacements in the same order. One node can
+		// stand in several places, so the order tells them apart.
+		i := 0
+		astutil.Apply(file, func(c *astutil.Cursor) bool {
+			if i == len(after) || c.Node() != after[i] {
+				return i < len(after)
+			}
+			c.Replace(before[i])
+			i++
+			return false
+		}, nil)
+	}
 }
 
 func (rw *Rewriter) buildReplacement(bindings *patterns.Bindings) ast.Node {
@@ -395,22 +411,6 @@ func cloneNode(node ast.Node) ast.Node {
 	}
 }
 
-func (rw *Rewriter) writeFile(filename string, file *ast.File) error {
-	var buf bytes.Buffer
-	if err := printer.Fprint(&buf, rw.engine.Fset(), file); err != nil {
-		return fmt.Errorf("printing AST: %w", err)
-	}
-
-	// Apply gofmt.
-	formatted, err := format.Source(buf.Bytes())
-	if err != nil {
-		// If gofmt fails, write unformatted (shouldn't happen).
-		formatted = buf.Bytes()
-	}
-
-	return os.WriteFile(filename, formatted, 0o644)
-}
-
 func nodeText(fset *token.FileSet, node ast.Node) string {
 	var buf bytes.Buffer
 	printer.Fprint(&buf, fset, node)
@@ -433,9 +433,10 @@ type APIMigration struct {
 	Rules         []MigrationRule
 	UpdateImports bool
 	// InFile, if set, limits the changes to the files it reports true for.
-	InFile      func(file string) bool
+	InFile func(file string) bool
+	// AllowErrors makes Apply write code that does not compile.
+	AllowErrors bool
 	engine      *analysis.Engine
-	lastChanges []Change // populated by run() for fixImports
 }
 
 // NewAPIMigration creates an API migration from a set of rules.
@@ -452,77 +453,39 @@ func (am *APIMigration) Preview() (*Result, error) {
 	return am.run(true)
 }
 
-// Apply executes the migration.
+// Apply executes the migration, or refuses to as [Rewriter.Apply] does.
 func (am *APIMigration) Apply() (*Result, error) {
 	return am.run(false)
 }
 
 func (am *APIMigration) run(preview bool) (*Result, error) {
-	combined := &Result{Preview: preview}
+	result := &Result{Preview: preview}
+	files := make(map[string]*ast.File)
 
+	// Each rule sees what the ones before it made.
 	for _, rule := range am.Rules {
 		rw, err := NewRewriter(am.engine, rule.Old, rule.New)
 		if err != nil {
 			return nil, fmt.Errorf("rule %q → %q: %w", rule.Old, rule.New, err)
 		}
 		rw.InFile = am.InFile
-
-		var result *Result
-		if preview {
-			result, err = rw.Preview()
-		} else {
-			result, err = rw.Apply()
-		}
-		if err != nil {
-			return nil, err
-		}
-
-		combined.Changes = append(combined.Changes, result.Changes...)
-		combined.Total += result.Total
+		changes, changed, undo := rw.rewrite()
+		defer undo() // the last rule first
+		result.Changes = append(result.Changes, changes...)
+		maps.Copy(files, changed)
 	}
 
-	// Count unique files.
-	files := make(map[string]bool)
-	for _, c := range combined.Changes {
-		files[c.File] = true
+	edits, err := printFiles(am.engine, files)
+	if err != nil {
+		return nil, err
 	}
-	combined.Files = len(files)
-
-	am.lastChanges = combined.Changes
-
-	if am.UpdateImports && !preview {
-		am.fixImports()
-	}
-
-	return combined, nil
-}
-
-func (am *APIMigration) fixImports() {
-	// Collect unique files that were modified.
-	files := make(map[string]bool)
-	for _, c := range am.lastChanges {
-		files[c.File] = true
-	}
-
-	// Run goimports on each modified file to add missing imports
-	// and remove unused ones.
-	for file := range files {
-		src, err := os.ReadFile(file)
-		if err != nil {
-			continue
-		}
-		formatted, err := imports.Process(file, src, &imports.Options{
-			Comments:  true,
-			TabIndent: true,
-			TabWidth:  8,
-		})
-		if err != nil {
-			continue
-		}
-		if err := os.WriteFile(file, formatted, 0o644); err != nil {
-			fmt.Fprintf(os.Stderr, "caliper: writing %s after goimports: %v\n", file, err)
+	if am.UpdateImports {
+		for i := range edits {
+			edits[i].after = fixImports(edits[i].file, edits[i].after)
 		}
 	}
+	result.edits = edits
+	return finish(am.engine, result, am.AllowErrors)
 }
 
 // --------------------------------------------------------------------------
@@ -536,7 +499,9 @@ type CleanupInserter struct {
 	Style          string // "defer" or "explicit"
 	// InFile, if set, limits the changes to the files it reports true for.
 	InFile func(file string) bool
-	engine *analysis.Engine
+	// AllowErrors makes Apply write code that does not compile.
+	AllowErrors bool
+	engine      *analysis.Engine
 }
 
 // NewCleanupInserter creates a cleanup inserter.
@@ -560,7 +525,7 @@ func (ci *CleanupInserter) Preview() (*Result, error) {
 	return ci.run(true)
 }
 
-// Apply inserts cleanup statements.
+// Apply inserts cleanup statements, or refuses to as [Rewriter.Apply] does.
 func (ci *CleanupInserter) Apply() (*Result, error) {
 	return ci.run(false)
 }
@@ -574,7 +539,6 @@ func (ci *CleanupInserter) run(preview bool) (*Result, error) {
 	leaks := templates.RunTemplate(ci.engine, tmpl)
 
 	result := &Result{Preview: preview}
-	filesAffected := make(map[string]bool)
 
 	// For each leak, find the acquisition site and generate a cleanup insertion.
 	for _, leak := range leaks {
@@ -597,27 +561,20 @@ func (ci *CleanupInserter) run(preview bool) (*Result, error) {
 		insertLine := ci.findInsertionLine(leak.Location)
 
 		change := Change{
-			File:    leak.Location.File,
-			Line:    insertLine,
-			Before:  "",
-			After:   cleanup,
-			Applied: !preview,
+			File:   leak.Location.File,
+			Line:   insertLine,
+			Before: "",
+			After:  cleanup,
 		}
 
 		result.Changes = append(result.Changes, change)
-		filesAffected[leak.Location.File] = true
 	}
 
-	result.Files = len(filesAffected)
-	result.Total = len(result.Changes)
-
-	if !preview && len(result.Changes) > 0 {
-		if err := ci.applyTextInsertions(result.Changes); err != nil {
-			return nil, err
-		}
+	result.edits, err = insertLines(result.Changes)
+	if err != nil {
+		return nil, err
 	}
-
-	return result, nil
+	return finish(ci.engine, result, ci.AllowErrors)
 }
 
 // findInsertionLine determines where to insert the cleanup statement.
@@ -650,18 +607,20 @@ func (ci *CleanupInserter) findInsertionLine(loc analysis.FileLocation) int {
 	return loc.Line + 1
 }
 
-// applyTextInsertions inserts cleanup lines into source files.
-func (ci *CleanupInserter) applyTextInsertions(changes []Change) error {
+// insertLines returns the files of changes with the cleanup lines in them.
+func insertLines(changes []Change) ([]edit, error) {
+	var edits []edit
 	// Group by file.
 	byFile := make(map[string][]Change)
 	for _, c := range changes {
 		byFile[c.File] = append(byFile[c.File], c)
 	}
 
-	for file, fileChanges := range byFile {
+	for _, file := range slices.Sorted(maps.Keys(byFile)) {
+		fileChanges := byFile[file]
 		src, err := os.ReadFile(file)
 		if err != nil {
-			return fmt.Errorf("reading %s: %w", file, err)
+			return nil, fmt.Errorf("reading %s: %w", file, err)
 		}
 
 		lines := strings.Split(string(src), "\n")
@@ -691,20 +650,10 @@ func (ci *CleanupInserter) applyTextInsertions(changes []Change) error {
 			lines = append(lines[:idx], tail...)
 		}
 
-		output := []byte(strings.Join(lines, "\n"))
-
-		// Format with goimports.
-		formatted, fmtErr := imports.Process(file, output, nil)
-		if fmtErr != nil {
-			formatted = output
-		}
-
-		if err := os.WriteFile(file, formatted, 0o644); err != nil {
-			return fmt.Errorf("writing %s: %w", file, err)
-		}
+		edits = append(edits, edit{file, src, fixImports(file, []byte(strings.Join(lines, "\n")))})
 	}
 
-	return nil
+	return edits, nil
 }
 
 // extractResourceVar extracts the resource variable name from a suggestion
