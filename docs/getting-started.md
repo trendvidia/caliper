@@ -399,13 +399,21 @@ skipped at config load and a diagnostic is written to stderr.
 
 Caliper caches read-only tool-call results to `$TMPDIR/caliper-cache/`
 keyed on a hash of (tool name, analysis path, arguments, source-file
-fingerprint, `.caliper.pxf`). Repeat invocations of the same check with the same args
+fingerprint, caliper build, `.caliper.pxf`). Repeat invocations of the same check with the same args
 against unchanged source return immediately, skipping the multi-second
 `go/packages` load. This particularly helps when MCP clients (e.g.,
 Claude Code) tear down and re-spawn the server between tool batches.
 
-The cache is invalidated automatically when any `.go` file under the
-analysis path changes (mtime or size). To clear it manually:
+Every call checks the source first, so an edit shows in the next answer, in
+a running server too. The check covers each `.go` file, `go.mod`, `go.sum` and
+`go.work` of the module the analysis path is in (mtime and size), and the
+`.gcl` files that `run_patterns` loads. It leaves out `vendor`, `testdata`,
+`node_modules` and directories starting with `.` or `_`. It takes about 40 ms
+on the Go standard library.
+
+It does not look outside the module. After an edit in another module, one
+that `go.work` or a `replace` line points to, an answer can still be from
+before the edit. To clear the saved results, run this and restart the server:
 
 ```sh
 rm -rf "${TMPDIR}/caliper-cache"

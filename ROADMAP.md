@@ -116,15 +116,17 @@ the serialization-layer-for-go/types lift.
 
 - [x] Per-tool-call result cache at `$TMPDIR/caliper-cache/`
   (`pkg/mcp/resultcache.go`)
-- [x] Cache key: `sha(toolName + absPath + argsJSON + source-fingerprint)`
+- [x] Cache key: `sha(toolName + absPath + argsJSON + source-fingerprint +
+  caliper build + config)`
 - [x] Source fingerprint: hash over `(relpath, mtime, size)` for every
-  `.go` file under the analysis path; skips `vendor/`, `testdata/`,
-  `.git/`, `node_modules/`. ~35ms on Go stdlib.
+  `.go` file of the module the analysis path is in; skips `vendor/`,
+  `testdata/`, `node_modules/` and dot directories. ~40ms on Go stdlib.
 - [x] Read-only tools wrapped with `cachedHandler`; mutation tools
   (`apply_transform`, `migrate_api`, `add_missing_cleanup`) bypass
   caching since they alter source.
-- [x] Per-process fingerprint memo so a fan-out of N tool calls walks
-  the source tree once.
+- [x] The fingerprint is taken on every call, and checked against the
+  loaded packages too. A per-process memo hid edits from a running server
+  (#64).
 - [x] Cache eviction (mtime-based LRU; default 100 MB cap, override
   via `CALIPER_CACHE_MAX_BYTES`).
 - [x] Cache-hit progress notification so MCP clients see fast-path

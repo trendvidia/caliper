@@ -15,6 +15,13 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Fixed
 
+- **A running MCP server sees edits** (#64). It answered from the code as it
+  was at the first call, so a fixed finding stayed and a new bug was missed
+  until a restart. Every call now checks the files of the module, and the
+  `.gcl` files for `run_patterns`. An edit in another module of a `go.work`
+  or behind a `replace` is still not seen.
+- **Saved results are not reused by another build of caliper** (#64). After
+  an upgrade, unchanged code could get the old version's answer.
 - **`caliper-analyze` applies `rules` and `severity` from `.caliper.pxf`**
   (#62). It read them and did nothing, so a disabled rule still reported.
   `rules.enable` now replaces the default rules and can name an opt-in one,
