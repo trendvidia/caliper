@@ -5,6 +5,7 @@ package templates
 
 import (
 	"fmt"
+	"go/token"
 	"os"
 	"path/filepath"
 	"slices"
@@ -95,6 +96,29 @@ type E struct{ sync.RWMutex; v int }
 func (e *E) Set() { e.Lock(); e.v++; e.Unlock() }
 func (e *E) Good() int { e.RLock(); defer e.RUnlock(); return e.v }
 func (e *E) Bad() int { return e.v }`, "E.v"},
+		{"lock of a Cond", `
+type C struct{ cond *sync.Cond; v int }
+func (c *C) Set() { c.cond.L.Lock(); c.v++; c.cond.L.Unlock(); c.cond.Broadcast() }
+func (c *C) Good() int { c.cond.L.Lock(); defer c.cond.L.Unlock(); for c.v == 0 { c.cond.Wait() }; return c.v }
+func (c *C) Bad() int { return c.v }`, "C.v"},
+		{"lock of a Cond, all locked", `
+type C struct{ cond sync.Cond; v int }
+func (c *C) Set() { c.cond.L.Lock(); c.v++; c.cond.L.Unlock() }
+func (c *C) Get() int { c.cond.L.Lock(); defer c.cond.L.Unlock(); return c.v }`, ""},
+		{"embedded Cond", `
+type C struct{ *sync.Cond; v int }
+func (c *C) Set() { c.L.Lock(); c.v++; c.L.Unlock() }
+func (c *C) Good() int { c.Cond.L.Lock(); defer c.Cond.L.Unlock(); return c.v }
+func (c *C) Bad() int { return c.v }`, "C.v"},
+		{"Cond made under the lock", `
+type C struct{ mu sync.Mutex; cond *sync.Cond }
+func (c *C) Init() { c.mu.Lock(); c.cond = sync.NewCond(&c.mu); c.mu.Unlock() }
+func (c *C) Wake() { c.cond.Broadcast() }`, ""},
+		{"Cond of the mutex", `
+type C struct{ mu sync.Mutex; cond *sync.Cond; v int }
+func NewC() *C { c := &C{}; c.cond = sync.NewCond(&c.mu); return c }
+func (c *C) Set() { c.cond.L.Lock(); c.v++; c.cond.L.Unlock() }
+func (c *C) Get() int { c.mu.Lock(); defer c.mu.Unlock(); return c.v }`, ""},
 	}
 
 	// one module for all the cases, a package each: loading is what costs
@@ -150,6 +174,27 @@ func (s *S) B() int { return s.n }
 	got := RunTemplate(engine, &UnlockedField{})
 	if len(got) != 1 || !strings.Contains(got[0].Message, "in A (and 2 more)") {
 		t.Errorf("want one finding in A with 2 more, got %q", messages(got))
+	}
+}
+
+// TestUnlockedField_FileOrder: which file was parsed first does not change what
+// a finding names.
+func TestUnlockedField_FileOrder(t *testing.T) {
+	pos := func(fset *token.FileSet, name string) token.Pos { return fset.AddFile(name, -1, 10).Pos(0) }
+	dir := t.TempDir()
+	for name, text := range map[string]string{"go.mod": "module testpkg\n\ngo 1.23\n", "a.go": "package testpkg\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	engine, err := analysis.NewEngine(dir, "./...")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := &fieldUses{engine: engine}
+	z, b := pos(engine.Fset(), "z.go"), pos(engine.Fset(), "b.go") // z.go was parsed first
+	if !u.before(b, z) || u.before(z, b) || !u.before(z, z+1) || u.before(z+1, z) {
+		t.Error("not ordered by file name, then position")
 	}
 }
 
