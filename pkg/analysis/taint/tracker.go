@@ -56,7 +56,7 @@ type TaintFlow struct {
 	Source    analysis.FileLocation
 	Sink      analysis.FileLocation
 	Path      []TaintStep
-	Sanitized bool
+	Sanitized bool // always false: a sanitized value is not followed
 }
 
 // TaintStep is one hop in a taint flow.
@@ -76,11 +76,19 @@ type Tracker struct {
 	config TaintConfig
 	engine *analysis.Engine
 	ipc    *analysis.InterProceduralContext
+
+	// own holds the paths of the packages analyzed, without dependencies.
+	own map[string]bool
 }
 
 // NewTracker creates a taint tracker.
 func NewTracker(engine *analysis.Engine, ipc *analysis.InterProceduralContext, config TaintConfig) *Tracker {
+	own := make(map[string]bool)
+	for _, p := range engine.Packages() {
+		own[p.PkgPath] = true
+	}
 	return &Tracker{
+		own:    own,
 		config: config,
 		engine: engine,
 		ipc:    ipc,
@@ -101,30 +109,42 @@ type taintedKey struct {
 	paramIdx int
 }
 
+// frame is the analysis of one function from one tainted value.
+type frame struct {
+	// followed records the values already followed. Values form cycles: a
+	// store is a referrer of the address it stores to, and a loop leads a phi
+	// back to itself. Each frame has its own, because two sources, or two
+	// parameters, can meet in one value.
+	followed map[ssa.Value]bool
+
+	// returns holds, for each result of the function that the value reaches,
+	// the steps to it from the start of the frame.
+	returns map[int][]TaintStep
+
+	// base is the length of the path at the start of the frame.
+	base int
+}
+
 // taintState tracks propagation state during analysis.
 type taintState struct {
-	// visited records function/parameter pairs already analyzed.
-	visited map[taintedKey]bool
-
-	// followed records the values already followed from the current source.
-	// Values form cycles: a store is a referrer of the address it stores to,
-	// and a loop leads a phi back to itself. It starts empty for each source,
-	// because two sources can meet in one value.
-	followed map[ssa.Value]bool
+	// frames holds the function/parameter pairs already analyzed. What a
+	// parameter does in a function does not depend on the caller, so it is
+	// analyzed once.
+	frames map[taintedKey]*frame
 
 	// flows accumulates discovered taint flows.
 	flows []TaintFlow
-
-	// sanitized tracks values that passed through a sanitizer.
-	sanitized map[ssa.Value]bool
 }
 
 func newTaintState() *taintState {
-	return &taintState{
-		visited:   make(map[taintedKey]bool),
-		flows:     nil,
-		sanitized: make(map[ssa.Value]bool),
-	}
+	return &taintState{frames: make(map[taintedKey]*frame)}
+}
+
+// enter starts the analysis of a function from val, which path leads to.
+func (t *Tracker) enter(val ssa.Value, path []TaintStep, state *taintState, depth int) *frame {
+	fr := &frame{followed: make(map[ssa.Value]bool), returns: make(map[int][]TaintStep), base: len(path)}
+	t.propagate(val, path, state, fr, depth)
+	return fr
 }
 
 // --------------------------------------------------------------------------
@@ -136,12 +156,15 @@ func newTaintState() *taintState {
 func (t *Tracker) Analyze() []TaintFlow {
 	state := newTaintState()
 
-	// Walk all SSA functions looking for source entry points, by name: a
-	// function is visited once, so which flow reaches it first decides what
+	// Walk the functions of the packages analyzed looking for source entry
+	// points. What a dependency does with a source of its own (net/http has
+	// many a *Request) is not about this code.
+	//
+	// They are walked by name: a function is visited once, so which flow reaches it first decides what
 	// is reported.
 	byName := make(map[string][]*ssa.Function)
 	for fn := range t.ipc.AllFunctions() {
-		if fn.Signature != nil {
+		if fn.Signature != nil && t.own[funcPkgPath(fn)] {
 			byName[fn.String()] = append(byName[fn.String()], fn)
 		}
 	}
@@ -151,14 +174,7 @@ func (t *Tracker) Analyze() []TaintFlow {
 		}
 	}
 
-	// Filter out sanitized flows.
-	var results []TaintFlow
-	for _, flow := range state.flows {
-		if !flow.Sanitized {
-			results = append(results, flow)
-		}
-	}
-	return results
+	return state.flows
 }
 
 // --------------------------------------------------------------------------
@@ -172,10 +188,9 @@ func (t *Tracker) findSourcesInFunction(fn *ssa.Function, state *taintState) {
 	for i, param := range params {
 		if t.isSourceType(param.Type()) {
 			key := taintedKey{fn: fn, paramIdx: i}
-			if state.visited[key] {
+			if state.frames[key] != nil {
 				continue
 			}
-			state.visited[key] = true
 
 			srcLoc := t.locationOf(param.Pos())
 			path := []TaintStep{{
@@ -183,8 +198,8 @@ func (t *Tracker) findSourcesInFunction(fn *ssa.Function, state *taintState) {
 				Kind:        "parameter",
 				Description: fmt.Sprintf("parameter %q of type %s", param.Name(), param.Type()),
 			}}
-			state.followed = make(map[ssa.Value]bool)
-			t.propagate(param, path, state, 0)
+			state.frames[key] = &frame{} // for a recursive call
+			state.frames[key] = t.enter(param, path, state, 0)
 		}
 	}
 
@@ -205,8 +220,7 @@ func (t *Tracker) findSourcesInFunction(fn *ssa.Function, state *taintState) {
 					Kind:        "field",
 					Description: fmt.Sprintf("field access on source type %s", fa.X.Type()),
 				}}
-				state.followed = make(map[ssa.Value]bool)
-				t.propagate(fa, path, state, 0)
+				t.enter(fa, path, state, 0)
 			}
 		}
 	}
@@ -292,212 +306,240 @@ func derefToStruct(typ types.Type) (*types.Struct, bool) {
 
 // propagate follows the tainted value forward through its referrers,
 // recording sink hits and expanding through call boundaries. It follows a
-// value once per source, by the first path that reaches it.
-func (t *Tracker) propagate(val ssa.Value, path []TaintStep, state *taintState, depth int) {
-	if depth > maxDepth || state.followed[val] {
+// value once per frame, by the first path that reaches it.
+func (t *Tracker) propagate(val ssa.Value, path []TaintStep, state *taintState, fr *frame, depth int) {
+	if depth > maxDepth || fr.followed[val] || passedEverywhere(val.Type()) {
 		return
 	}
-	state.followed[val] = true
+	fr.followed[val] = true
 
 	refs := val.Referrers()
 	if refs == nil {
 		return
 	}
 
-	for _, instr := range *refs {
+	// to follows the taint to another value of the function.
+	to := func(next ssa.Value, pos token.Pos, kind, format string, args ...any) {
+		t.propagate(next, extend(path, TaintStep{t.locationOf(pos), kind, fmt.Sprintf(format, args...)}), state, fr, depth)
+	}
+
+	for i, instr := range *refs {
+		if i > 0 && instr == (*refs)[i-1] {
+			continue // listed once for each operand that is val
+		}
 		switch ref := instr.(type) {
-		case *ssa.Call:
-			t.handleCall(ref, val, path, state, depth)
-		case *ssa.Go:
-			t.handleCallCommon(ref, ref.Common(), val, path, state, depth)
-		case *ssa.Defer:
-			t.handleCallCommon(ref, ref.Common(), val, path, state, depth)
+		case ssa.CallInstruction:
+			t.handleCall(ref, val, path, state, fr, depth)
+		case *ssa.MakeClosure:
+			t.handleClosure(ref, val, path, state, depth)
+		case *ssa.Return:
+			for i, result := range ref.Results {
+				if result == val && fr.returns[i] == nil {
+					fr.returns[i] = extend(path[fr.base:], TaintStep{t.locationOf(ref.Pos()), "return", "tainted value returned"})
+				}
+			}
 		case *ssa.Store:
-			t.handleStore(ref, val, path, state, depth)
+			to(ref.Addr, ref.Pos(), "assign", "tainted value stored to address")
+			// An element taints its array, or slice: the arguments of a
+			// variadic call are stored to an array that is then passed.
+			if elem, ok := ref.Addr.(*ssa.IndexAddr); ok {
+				to(elem.X, ref.Pos(), "assign", "tainted value stored to an element")
+			}
+		case *ssa.MapUpdate:
+			if ref.Map != val {
+				to(ref.Map, ref.Pos(), "assign", "tainted value stored in a map")
+			}
+		case *ssa.Send:
+			if ref.Chan != val {
+				to(ref.Chan, ref.Pos(), "assign", "tainted value sent to a channel")
+			}
 		case *ssa.Phi:
-			t.handlePhi(ref, path, state, depth)
+			to(ref, ref.Pos(), "phi", "taint flows through phi node")
 		case *ssa.FieldAddr:
-			t.handleFieldAddr(ref, path, state, depth)
+			to(ref, ref.Pos(), "field", "field access index %d", ref.Field)
+		case *ssa.Field:
+			to(ref, ref.Pos(), "field", "field access index %d", ref.Field)
 		case *ssa.UnOp:
-			t.handleUnOp(ref, path, state, depth)
+			to(ref, ref.Pos(), "unop", "unary operation %s", ref.Op)
+		case *ssa.BinOp:
+			if carriesTaint(ref.Type()) { // a comparison does not
+				to(ref, ref.Pos(), "assign", "taint flows through operator %s", ref.Op)
+			}
 		case *ssa.Extract:
-			t.handleExtract(ref, path, state, depth)
+			to(ref, ref.Pos(), "extract", "extract element %d from tuple", ref.Index)
 		case *ssa.Slice:
-			t.handleSlice(ref, path, state, depth)
+			if ref.X == val {
+				to(ref, ref.Pos(), "slice", "taint flows through slice operation")
+			}
 		case *ssa.IndexAddr:
-			t.handleIndexAddr(ref, path, state, depth)
-		case *ssa.MakeInterface:
-			t.handleMakeInterface(ref, path, state, depth)
+			if ref.X == val {
+				to(ref, ref.Pos(), "assign", "taint flows through index operation")
+			}
+		case *ssa.Index:
+			if ref.X == val {
+				to(ref, ref.Pos(), "assign", "taint flows through index operation")
+			}
+		case *ssa.Lookup:
+			if ref.X == val {
+				to(ref, ref.Pos(), "assign", "taint flows through index operation")
+			}
+		case *ssa.MakeInterface, *ssa.ChangeInterface, *ssa.ChangeType, *ssa.Convert,
+			*ssa.MultiConvert, *ssa.SliceToArrayPointer, *ssa.TypeAssert:
+			to(ref.(ssa.Value), ref.Pos(), "assign", "taint flows through conversion")
+		case *ssa.Range:
+			to(ref, ref.Pos(), "assign", "taint flows through range")
+		case *ssa.Next:
+			to(ref, ref.Pos(), "assign", "taint flows through range")
 		}
 	}
 }
 
-// --------------------------------------------------------------------------
-// Instruction handlers
-// --------------------------------------------------------------------------
-
-func (t *Tracker) handleCall(call *ssa.Call, val ssa.Value, path []TaintStep, state *taintState, depth int) {
-	t.handleCallCommon(call, call.Common(), val, path, state, depth)
+// extend returns path with steps added, without changing path.
+func extend(path []TaintStep, steps ...TaintStep) []TaintStep {
+	return append(path[:len(path):len(path)], steps...)
 }
 
-func (t *Tracker) handleCallCommon(instr ssa.Instruction, cc *ssa.CallCommon, val ssa.Value, path []TaintStep, state *taintState, depth int) {
-	// Check if the call is a sanitizer.
+// --------------------------------------------------------------------------
+// Calls
+// --------------------------------------------------------------------------
+
+// handleCall records a flow if val is passed to a sink, and otherwise follows
+// it into the function called and out through its results.
+//
+// Which results are tainted is traced for a function of the packages analyzed.
+// For one of a dependency, and for a call through an interface or a function
+// value, each result is assumed to be, if its type can carry taint: what such a
+// function does with its arguments (a buffer pool, reflection) is mostly out
+// of reach, and a missed flow reads as "safe" (#79).
+func (t *Tracker) handleCall(instr ssa.CallInstruction, val ssa.Value, path []TaintStep, state *taintState, fr *frame, depth int) {
+	cc := instr.Common()
 	if t.isSanitizer(cc) {
-		// The return value of a sanitizer call is clean. Mark it if the
-		// instruction produces a value.
-		if v, ok := instr.(ssa.Value); ok {
-			state.sanitized[v] = true
-		}
-		return
+		return // its result is clean
 	}
-
-	// Check if the call is a sink.
-	argIdx := t.argIndex(cc, val)
-	if t.isSink(cc, argIdx) {
-		step := TaintStep{
-			Location:    t.locationOfInstr(instr),
-			Kind:        "call_arg",
-			Description: fmt.Sprintf("tainted value passed as arg %d to sink %s", argIdx, cc.Value.Name()),
-		}
-		flow := TaintFlow{
-			Source:    path[0].Location,
-			Sink:      t.locationOfInstr(instr),
-			Path:      append(append([]TaintStep{}, path...), step),
-			Sanitized: state.sanitized[val],
-		}
-		state.flows = append(state.flows, flow)
-		return
-	}
-
-	// Inter-procedural: follow taint into callee parameters.
+	loc := t.locationOf(instr.Pos())
 	callee := cc.StaticCallee()
-	if callee == nil {
-		// Try to resolve via call graph.
-		callee = t.resolveCallee(cc)
-	}
-	if callee == nil || callee.Blocks == nil {
-		return
+	traced := callee != nil && callee.Blocks != nil && t.own[funcPkgPath(callee)]
+
+	// The value can be more than one argument.
+	for argIdx, arg := range cc.Args {
+		if arg == val && t.isSink(cc, argIdx) {
+			step := TaintStep{loc, "call_arg", fmt.Sprintf("tainted value passed as arg %d to sink %s", argIdx, cc.Value.Name())}
+			state.flows = append(state.flows, TaintFlow{Source: path[0].Location, Sink: loc, Path: extend(path, step)})
+			return
+		}
 	}
 
-	if argIdx < 0 {
+	results := cc.Signature().Results()
+	if callee != nil && callee.Blocks != nil {
+		for argIdx, arg := range cc.Args {
+			if arg != val || argIdx >= len(callee.Params) {
+				continue
+			}
+			param := callee.Params[argIdx]
+			into := extend(path,
+				TaintStep{loc, "call_arg", fmt.Sprintf("tainted value passed as arg %d to %s", argIdx, callee.Name())},
+				TaintStep{t.locationOf(param.Pos()), "parameter", fmt.Sprintf("parameter %q in %s", param.Name(), callee.Name())})
+			// A dependency is analyzed too, for a sink inside it.
+			inside := t.analyzed(taintedKey{callee, argIdx}, param, into, state, depth)
+			for i := 0; traced && i < results.Len(); i++ {
+				if steps := inside.returns[i]; steps != nil && carriesTaint(results.At(i).Type()) {
+					t.followResult(instr, i, extend(into, steps...), state, fr, depth)
+				}
+			}
+		}
+	}
+	if traced {
 		return
 	}
+	through := extend(path, TaintStep{loc, "call_arg", fmt.Sprintf("result of %s, called with a tainted value", callName(cc))})
+	if _, ok := cc.Value.(*ssa.Builtin); ok { // append, say; its signature has no results
+		if call, ok := instr.(*ssa.Call); ok && carriesTaint(call.Type()) {
+			t.propagate(call, through, state, fr, depth)
+		}
+		return
+	}
+	for i := range results.Len() {
+		if carriesTaint(results.At(i).Type()) {
+			t.followResult(instr, i, through, state, fr, depth)
+		}
+	}
+}
 
-	// Map argument index to callee parameter index. For method calls the
-	// receiver is argument 0 in the common args but parameter 0 in the
-	// callee, so the mapping is direct.
-	paramIdx := argIdx
+// followResult follows result i of a call.
+func (t *Tracker) followResult(instr ssa.CallInstruction, i int, path []TaintStep, state *taintState, fr *frame, depth int) {
+	call, ok := instr.(*ssa.Call)
+	if !ok {
+		return // go and defer drop the results
+	}
+	if call.Call.Signature().Results().Len() == 1 {
+		t.propagate(call, path, state, fr, depth)
+		return
+	}
+	for _, ref := range *call.Referrers() {
+		if ex, ok := ref.(*ssa.Extract); ok && ex.Index == i {
+			t.propagate(ex, path, state, fr, depth)
+		}
+	}
+}
+
+// callName names what is called, also when it is an interface's method.
+func callName(cc *ssa.CallCommon) string {
 	if cc.IsInvoke() {
-		// For interface method invocations, args[0] is the first real
-		// argument (the receiver is implicit).
-		paramIdx = argIdx
+		return cc.Method.Name()
 	}
-	if paramIdx >= len(callee.Params) {
+	return cc.Value.Name()
+}
+
+// handleClosure follows a captured variable into the function literal.
+func (t *Tracker) handleClosure(mc *ssa.MakeClosure, val ssa.Value, path []TaintStep, state *taintState, depth int) {
+	fn, ok := mc.Fn.(*ssa.Function)
+	if !ok {
 		return
 	}
-
-	key := taintedKey{fn: callee, paramIdx: paramIdx}
-	if state.visited[key] {
-		return
+	for i, bound := range mc.Bindings {
+		if bound == val {
+			free := fn.FreeVars[i]
+			into := extend(path, TaintStep{t.locationOf(mc.Pos()), "assign", fmt.Sprintf("tainted variable %q captured by %s", free.Name(), fn.Name())})
+			t.analyzed(taintedKey{fn, len(fn.Params) + i}, free, into, state, depth)
+		}
 	}
-	state.visited[key] = true
-
-	param := callee.Params[paramIdx]
-	step := TaintStep{
-		Location:    t.locationOfInstr(instr),
-		Kind:        "call_arg",
-		Description: fmt.Sprintf("tainted value passed as arg %d to %s", argIdx, callee.Name()),
-	}
-	newPath := append(append([]TaintStep{}, path...), step)
-
-	paramStep := TaintStep{
-		Location:    t.locationOf(param.Pos()),
-		Kind:        "parameter",
-		Description: fmt.Sprintf("parameter %q in %s", param.Name(), callee.Name()),
-	}
-	newPath = append(newPath, paramStep)
-
-	t.propagate(param, newPath, state, depth+1)
 }
 
-func (t *Tracker) handleStore(store *ssa.Store, val ssa.Value, path []TaintStep, state *taintState, depth int) {
-	step := TaintStep{
-		Location:    t.locationOfInstr(store),
-		Kind:        "assign",
-		Description: "tainted value stored to address",
+// analyzed returns the frame for key, whose value is val, and analyzes it
+// first if that has not been done. For a recursive call the frame is not
+// complete yet.
+func (t *Tracker) analyzed(key taintedKey, val ssa.Value, path []TaintStep, state *taintState, depth int) *frame {
+	if fr := state.frames[key]; fr != nil {
+		return fr
 	}
-	newPath := append(append([]TaintStep{}, path...), step)
-	t.propagate(store.Addr, newPath, state, depth)
+	state.frames[key] = &frame{}
+	state.frames[key] = t.enter(val, path, state, depth+1)
+	return state.frames[key]
 }
 
-func (t *Tracker) handlePhi(phi *ssa.Phi, path []TaintStep, state *taintState, depth int) {
-	step := TaintStep{
-		Location:    t.locationOf(phi.Pos()),
-		Kind:        "phi",
-		Description: "taint flows through phi node",
+// carriesTaint reports whether a value of this type, made from a tainted one,
+// can carry what was in it. A number or a bool is not text any more, and nor
+// is a fixed number of them: a parsed UUID, a hash.
+func carriesTaint(typ types.Type) bool {
+	if passedEverywhere(typ) {
+		return false
 	}
-	newPath := append(append([]TaintStep{}, path...), step)
-	t.propagate(phi, newPath, state, depth)
+	under := typ.Underlying()
+	if array, ok := under.(*types.Array); ok {
+		under = array.Elem().Underlying()
+	}
+	basic, ok := under.(*types.Basic)
+	return !ok || basic.Info()&(types.IsBoolean|types.IsNumeric) == 0
 }
 
-func (t *Tracker) handleFieldAddr(fa *ssa.FieldAddr, path []TaintStep, state *taintState, depth int) {
-	step := TaintStep{
-		Location:    t.locationOf(fa.Pos()),
-		Kind:        "field",
-		Description: fmt.Sprintf("field access index %d", fa.Field),
+// passedEverywhere reports whether values of this type are not followed at
+// all, because they go into most calls and would taint them.
+func passedEverywhere(typ types.Type) bool {
+	switch typ.String() {
+	case "error", "context.Context":
+		return true
 	}
-	newPath := append(append([]TaintStep{}, path...), step)
-	t.propagate(fa, newPath, state, depth)
-}
-
-func (t *Tracker) handleUnOp(unop *ssa.UnOp, path []TaintStep, state *taintState, depth int) {
-	step := TaintStep{
-		Location:    t.locationOf(unop.Pos()),
-		Kind:        "unop",
-		Description: fmt.Sprintf("unary operation %s", unop.Op),
-	}
-	newPath := append(append([]TaintStep{}, path...), step)
-	t.propagate(unop, newPath, state, depth)
-}
-
-func (t *Tracker) handleExtract(extract *ssa.Extract, path []TaintStep, state *taintState, depth int) {
-	step := TaintStep{
-		Location:    t.locationOf(extract.Pos()),
-		Kind:        "extract",
-		Description: fmt.Sprintf("extract element %d from tuple", extract.Index),
-	}
-	newPath := append(append([]TaintStep{}, path...), step)
-	t.propagate(extract, newPath, state, depth)
-}
-
-func (t *Tracker) handleSlice(sl *ssa.Slice, path []TaintStep, state *taintState, depth int) {
-	step := TaintStep{
-		Location:    t.locationOf(sl.Pos()),
-		Kind:        "slice",
-		Description: "taint flows through slice operation",
-	}
-	newPath := append(append([]TaintStep{}, path...), step)
-	t.propagate(sl, newPath, state, depth)
-}
-
-func (t *Tracker) handleIndexAddr(ia *ssa.IndexAddr, path []TaintStep, state *taintState, depth int) {
-	step := TaintStep{
-		Location:    t.locationOf(ia.Pos()),
-		Kind:        "assign",
-		Description: "taint flows through index operation",
-	}
-	newPath := append(append([]TaintStep{}, path...), step)
-	t.propagate(ia, newPath, state, depth)
-}
-
-func (t *Tracker) handleMakeInterface(mi *ssa.MakeInterface, path []TaintStep, state *taintState, depth int) {
-	step := TaintStep{
-		Location:    t.locationOf(mi.Pos()),
-		Kind:        "assign",
-		Description: "taint flows through interface conversion",
-	}
-	newPath := append(append([]TaintStep{}, path...), step)
-	t.propagate(mi, newPath, state, depth)
+	return false
 }
 
 // --------------------------------------------------------------------------
@@ -520,7 +562,7 @@ func (t *Tracker) isSink(cc *ssa.CallCommon, argIdx int) bool {
 
 	for _, sink := range t.config.Sinks {
 		if sink.Package == pkgPath && sink.Function == name {
-			if sink.ArgIndex == -1 || sink.ArgIndex == argIdx {
+			if want := sink.ArgIndex; want == argIdx || want == -1 && !isPlaceholderArg(fn, argIdx) {
 				return true
 			}
 		}
@@ -553,15 +595,17 @@ func (t *Tracker) isSanitizer(cc *ssa.CallCommon) bool {
 // Helpers
 // --------------------------------------------------------------------------
 
-// argIndex returns the index of val in the call's argument list, or -1
-// if val is not an argument (e.g. it is the function value itself).
-func (t *Tracker) argIndex(cc *ssa.CallCommon, val ssa.Value) int {
-	for i, arg := range cc.Args {
-		if arg == val {
-			return i
+// isPlaceholderArg reports whether argument argIdx of fn is a value for a
+// placeholder in an SQL query, which is the safe way to pass one. fn is then a
+// function with a string parameter called query, as in database/sql, or sql,
+// as in pgx, and the argument comes after it.
+func isPlaceholderArg(fn *ssa.Function, argIdx int) bool {
+	for i, param := range fn.Params {
+		if name := param.Name(); (name == "query" || name == "sql") && types.Identical(param.Type(), types.Typ[types.String]) {
+			return argIdx > i
 		}
 	}
-	return -1
+	return false
 }
 
 // resolveCallee tries to resolve a dynamic callee using the call graph.
@@ -577,6 +621,9 @@ func (t *Tracker) resolveCallee(cc *ssa.CallCommon) *ssa.Function {
 // funcPkgPath returns the package path for an SSA function, handling
 // methods whose package is on the receiver type.
 func funcPkgPath(fn *ssa.Function) string {
+	if origin := fn.Origin(); origin != nil {
+		fn = origin // an instance of a generic function has no package
+	}
 	if fn.Package() != nil {
 		return fn.Package().Pkg.Path()
 	}
@@ -604,9 +651,4 @@ func (t *Tracker) locationOf(pos token.Pos) analysis.FileLocation {
 		return analysis.FileLocation{}
 	}
 	return t.engine.LocationOf(pos)
-}
-
-// locationOfInstr returns a FileLocation for an SSA instruction.
-func (t *Tracker) locationOfInstr(instr ssa.Instruction) analysis.FileLocation {
-	return t.locationOf(instr.Pos())
 }

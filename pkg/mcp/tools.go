@@ -857,6 +857,10 @@ HOW IT WORKS:
   (where tainted data must not reach). The tool builds a call graph and
   traces values from source to sink, reporting any unsanitized flows.
 
+  The result of a library call with a tainted argument counts as tainted, so
+  a value that was escaped first is reported too: check the path. A value for
+  a placeholder of an SQL query, as in db.Query("... $1", v), is not.
+
 EXAMPLES:
   Find HTTP request data flowing to SQL queries:
     source_type: "*net/http.Request"

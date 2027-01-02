@@ -1056,13 +1056,23 @@ func (s *Server) handleFindTaintFlow(ctx context.Context, req mcpsdk.CallToolReq
 		results = append(results, result)
 	}
 
-	return jsonResult(map[string]any{
+	answer := map[string]any{
 		"source_type":   sourceType,
 		"sink_function": sinkFunction,
 		"total":         len(results),
 		"hits":          results,
-	}), nil
+	}
+	if len(results) == 0 {
+		answer["note"] = noTaintNote
+	}
+	return jsonResult(answer), nil
 }
+
+// noTaintNote goes with an empty find_taint_flow answer, which otherwise
+// reads as "safe" (#79).
+const noTaintNote = "Not proof of no flow. This does not follow a value through a struct field that is set and read elsewhere, " +
+	"a pointer that a library writes to (json.Decode(&v), a strings.Builder), or a call of your own code through an interface. " +
+	"It also finds nothing if source_type or sink_function names no type or function in use."
 
 func (s *Server) handleFindCallSites(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 	functionPattern := stringParam(req, "function_pattern")
