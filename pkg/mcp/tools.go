@@ -861,6 +861,11 @@ HOW IT WORKS:
   a value that was escaped first is reported too: check the path. A value for
   a placeholder of an SQL query, as in db.Query("... $1", v), is not.
 
+  A sink "package.Name" is the function, and each method of that name with the
+  same signature: net/http.Get is also Client.Get, and not Header.Get. If the
+  package has no such function (database/sql.Query), it is each method of that
+  name. "package.Type.Name" is the method of one type.
+
 EXAMPLES:
   Find HTTP request data flowing to SQL queries:
     source_type: "*net/http.Request"
@@ -882,7 +887,7 @@ vulnerabilities, or tracing untrusted data flow.
 			},
 			"sink_function": map[string]any{
 				"type":        "string",
-				"description": "Function that should not receive tainted data. Format: 'package.Function'. Examples: 'database/sql.Query', 'os/exec.Command'",
+				"description": "Function that should not receive tainted data. Format: 'package.Function', or 'package.Type.Method' for the method of one type. Examples: 'database/sql.Query', 'os/exec.Command', 'net/http.Client.Get'",
 			},
 			"path": map[string]any{
 				"type":        "string",

@@ -1015,8 +1015,10 @@ func (s *Server) handleFindTaintFlow(ctx context.Context, req mcpsdk.CallToolReq
 	// Parse source type: "*net/http.Request" → package="net/http", type="Request"
 	sourcePkg, sourceTypeName := parseQualifiedType(sourceType)
 
-	// Parse sink function: "database/sql.Query" → package="database/sql", function="Query"
-	sinkPkg, sinkFuncName := parseQualifiedName(sinkFunction)
+	// Parse sink function: "database/sql.Query" → package="database/sql", function="Query".
+	// A method keeps its type with the package: "net/http.Client.Get", which Go
+	// also writes "(*net/http.Client).Get", → "net/http.Client", "Get".
+	sinkPkg, sinkFuncName := parseQualifiedName(strings.NewReplacer("(", "", "*", "", ")", "").Replace(sinkFunction))
 
 	config := taint.TaintConfig{
 		Sources: []taint.Source{{
