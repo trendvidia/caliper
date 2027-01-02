@@ -60,8 +60,9 @@ message EngineConfig {
 message DefaultsConfig {
   // Default analysis path if none is specified.
   string path = 1;
-  // Whether transforms default to preview mode. Default: true.
-  bool preview = 2;
+  // Has no effect: a transform writes only when the call itself says
+  // "preview": false. A config that sets it still loads, with a warning (#70).
+  bool preview = 2 [deprecated = true];
 }
 
 // Infallible extends find_unchecked_error's allowlist with project-local

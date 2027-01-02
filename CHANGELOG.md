@@ -5,6 +5,13 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ## Unreleased
 
+### Deprecated
+
+- **`defaults.preview` in `.caliper.pxf`** (#70). It never had an effect, and
+  now says so: on stderr, and as `config_warnings` in the answer of the
+  transform tools. A transform writes only when the call says
+  `"preview": false`.
+
 ### Added
 
 - **`find_unlocked_field`** (#52): a struct field that is written with the

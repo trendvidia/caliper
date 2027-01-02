@@ -44,6 +44,9 @@ func NewServer(version string) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("loading config: %w", err)
 	}
+	for _, w := range cfg.Warnings() {
+		fmt.Fprintf(os.Stderr, "caliper: %s\n", w)
+	}
 
 	cacheSize := defaultMaxCacheEntries
 	if cfg.MaxCacheEntries() > 0 {

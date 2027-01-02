@@ -611,7 +611,7 @@ func (s *Server) handleApplyTransform(ctx context.Context, req mcpsdk.CallToolRe
 		return errorResult("Transform failed: %v", err), nil
 	}
 
-	return jsonResult(transformResultWithDiff(result)), nil
+	return jsonResult(s.transformResultWithDiff(path, result)), nil
 }
 
 func (s *Server) handleMigrateAPI(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -656,7 +656,7 @@ func (s *Server) handleMigrateAPI(ctx context.Context, req mcpsdk.CallToolReques
 		return errorResult("Migration failed: %v", err), nil
 	}
 
-	return jsonResult(transformResultWithDiff(result)), nil
+	return jsonResult(s.transformResultWithDiff(path, result)), nil
 }
 
 func (s *Server) handleAddMissingCleanup(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -690,7 +690,7 @@ func (s *Server) handleAddMissingCleanup(ctx context.Context, req mcpsdk.CallToo
 		return errorResult("Cleanup insertion failed: %v", err), nil
 	}
 
-	return jsonResult(transformResultWithDiff(result)), nil
+	return jsonResult(s.transformResultWithDiff(path, result)), nil
 }
 
 func (s *Server) handleExplainMatch(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {

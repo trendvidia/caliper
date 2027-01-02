@@ -260,3 +260,24 @@ func TestVendoredAnnotations(t *testing.T) {
 		t.Error("proto/pxf/annotations.proto differs from the one in github.com/trendvidia/protos")
 	}
 }
+
+func TestWarnings_Preview(t *testing.T) {
+	for text, want := range map[string]int{
+		"":                             0,
+		`defaults { path = "." }`:      0,
+		`defaults { preview = true }`:  1,
+		`defaults { preview = false }`: 1, // the value of an absent field
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".caliper.pxf"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Warnings(); len(got) != want {
+			t.Errorf("%q: warnings %q, want %d", text, got, want)
+		}
+	}
+}

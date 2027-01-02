@@ -261,8 +261,9 @@ func findCommonRoot(findings []templates.Finding) string {
 }
 
 // transformResultWithDiff wraps a transform.Result, adding unified diffs
-// so that LLMs can review changes before applying.
-func transformResultWithDiff(r *transform.Result) map[string]any {
+// so that LLMs can review changes before applying, and the warnings about the
+// config for path, which the caller may expect to have an effect here.
+func (s *Server) transformResultWithDiff(path string, r *transform.Result) map[string]any {
 	m := map[string]any{
 		"changes":        r.Changes,
 		"files_affected": r.Files,
@@ -271,6 +272,9 @@ func transformResultWithDiff(r *transform.Result) map[string]any {
 	}
 	if len(r.Changes) > 0 {
 		m["diffs"] = r.UnifiedDiff(3)
+	}
+	if w := s.projectConfig(path).Warnings(); len(w) > 0 {
+		m["config_warnings"] = w
 	}
 	return m
 }

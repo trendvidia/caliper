@@ -76,6 +76,7 @@ func TestRun_Config(t *testing.T) {
 		{name: "a rule it can't run", config: `rules { enable = ["resource_leak", "defer_in_loop"] }`, want: []string{deferred}, stderr: `skipping "resource_leak"`},
 		{name: "nothing left", config: `rules { enable = ["resource_leak"] }`, stderr: `skipping "resource_leak"`, err: "leaves no rule to run"},
 		{name: "all disabled", config: `rules { enable = ["defer_in_loop"] disable = ["defer_in_loop"] }`, err: "leaves no rule to run"},
+		{name: "a setting without effect", config: `defaults { preview = false } rules { enable = ["defer_in_loop"] }`, want: []string{deferred}, stderr: "defaults.preview has no effect"},
 		{name: "unknown --rules", rules: "nope", err: `"nope"`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
