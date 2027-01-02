@@ -15,10 +15,6 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Fixed
 
-- **`run_patterns` takes `patterns` from the analyzed project's config** (#70).
-  It read only the config where the server was started. Each path in the list
-  is now relative to the config it is in. It was relative to the directory
-  analyzed, so a list did not work for a call on a subdirectory.
 - **The `engine` block of `.caliper.pxf` is applied** (#65).
   `caliper-analyze` ignored it, so code behind a tag in `build_tags` was not
   analyzed. The MCP tools took it from the directory the server was started
@@ -32,6 +28,10 @@ All notable user-visible changes to caliper. Format roughly follows
   until a restart. Every call now checks the files of the module, and the
   `.gcl` files for `run_patterns`. An edit in another module of a `go.work`
   or behind a `replace` is still not seen.
+- **`run_patterns` takes `patterns` from the analyzed project's config** (#70).
+  It read only the config where the server was started. Each path in the list
+  is now relative to the config it is in. It was relative to the directory
+  analyzed, so a list did not work for a call on a subdirectory.
 - **Saved results are not reused by another build of caliper** (#64). After
   an upgrade, unchanged code could get the old version's answer.
 - **`caliper-analyze` applies `rules` and `severity` from `.caliper.pxf`**
