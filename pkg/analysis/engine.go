@@ -274,7 +274,13 @@ func NewEngineWithOptions(dir string, opts EngineOptions, patterns ...string) (*
 
 // splitLoaded separates the packages a load matched into those that
 // type-checked cleanly and those that did not.
+//
+// Both are in the order of their ID. go/packages returns them in another
+// order on each load, and with it the findings would change places.
 func splitLoaded(pkgs []*packages.Package) (valid, failed []*packages.Package) {
+	pkgs = slices.SortedStableFunc(slices.Values(pkgs), func(a, b *packages.Package) int {
+		return strings.Compare(a.ID, b.ID)
+	})
 	for _, pkg := range pkgs {
 		if len(pkg.Errors) == 0 && pkg.Types != nil {
 			valid = append(valid, pkg)
@@ -569,6 +575,35 @@ func (e *Engine) Packages() []*packages.Package { return e.pkgs }
 // the ./... pattern does not match it, so the load never sees it.
 func (e *Engine) Failed() []*packages.Package { return e.failed }
 
+// Under returns an engine for the packages of e in dir or a directory below
+// it, or nil if e has none there. It answers as an engine loaded from dir
+// would, without the load: the packages and their syntax and types are e's
+// own, and the call graph is built again, from these packages only.
+//
+// e must have been loaded with ./... from a parent of dir. Nil does not mean
+// that dir has no packages: ./... leaves out testdata and nested modules, and
+// a package with errors is not in [Engine.Packages].
+//
+// The two engines share type information, so like one engine they must not be
+// used at the same time.
+func (e *Engine) Under(dir string) *Engine {
+	within := func(pkgs []*packages.Package) []*packages.Package {
+		var in []*packages.Package
+		for _, p := range pkgs {
+			rel, err := filepath.Rel(dir, e.remapPath(p.Dir))
+			if p.Dir != "" && err == nil && filepath.IsLocal(rel) {
+				in = append(in, p)
+			}
+		}
+		return in
+	}
+	pkgs := within(e.pkgs)
+	if len(pkgs) == 0 {
+		return nil
+	}
+	return &Engine{fset: e.fset, pkgs: pkgs, failed: within(e.failed), opts: e.opts}
+}
+
 // FileLocation describes a position in source code.
 type FileLocation struct {
 	File   string `json:"file"`
@@ -580,27 +615,23 @@ type FileLocation struct {
 // LocationOf returns the FileLocation for a token position.
 func (e *Engine) LocationOf(pos token.Pos) FileLocation {
 	p := e.fset.Position(pos)
-	file := p.Filename
-	// Remap system GOROOT paths to fork paths when using overlay.
-	if e.opts.pathRemap != nil {
-		from := e.opts.pathRemap.from
-		// Ensure consistent prefix matching with trailing separator.
-		if !strings.HasSuffix(from, string(filepath.Separator)) {
-			from += string(filepath.Separator)
-		}
-		if strings.HasPrefix(file, from) {
-			to := e.opts.pathRemap.to
-			if !strings.HasSuffix(to, string(filepath.Separator)) {
-				to += string(filepath.Separator)
-			}
-			file = to + file[len(from):]
-		}
-	}
 	return FileLocation{
-		File:   file,
+		File:   e.remapPath(p.Filename),
 		Line:   p.Line,
 		Column: p.Column,
 	}
+}
+
+// remapPath maps a system GOROOT path to the fork's when an overlay is used.
+func (e *Engine) remapPath(path string) string {
+	if e.opts.pathRemap == nil {
+		return path
+	}
+	rel, err := filepath.Rel(e.opts.pathRemap.from, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return path
+	}
+	return filepath.Join(e.opts.pathRemap.to, rel)
 }
 
 // WalkFunc visits every ast.Node across all loaded packages.

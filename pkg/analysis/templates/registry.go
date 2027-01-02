@@ -93,6 +93,10 @@ func RunTemplate(engine *analysis.Engine, tmpl Template) []Finding {
 // RunTemplateWithConfig is like RunTemplate but attaches project-local
 // infallibility state to every function's TemplateContext. Pass state=nil
 // for "no project-local config" (equivalent to RunTemplate).
+//
+// The findings are in the order of their position, so that the same code
+// gives the same answer: functions are analyzed in parallel and finish in any
+// order.
 func RunTemplateWithConfig(engine *analysis.Engine, tmpl Template, state *InfallibleState) []Finding {
 	funcs := engine.FuncNodes()
 	if len(funcs) <= 1 {
@@ -100,7 +104,9 @@ func RunTemplateWithConfig(engine *analysis.Engine, tmpl Template, state *Infall
 			return nil
 		}
 		ctx := BuildContextWithConfig(engine, funcs[0], state)
-		return filterSuppressed(engine, tmpl.Analyze(ctx))
+		findings := filterSuppressed(engine, tmpl.Analyze(ctx))
+		sortFindings(findings)
+		return findings
 	}
 
 	var (
@@ -149,6 +155,7 @@ func RunTemplateWithConfig(engine *analysis.Engine, tmpl Template, state *Infall
 	// Filter out suppressed findings (//caliper:ignore).
 	allFindings = filterSuppressed(engine, allFindings)
 
+	sortFindings(allFindings)
 	return allFindings
 }
 

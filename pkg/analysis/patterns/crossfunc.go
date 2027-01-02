@@ -12,8 +12,10 @@
 package patterns
 
 import (
+	"cmp"
 	"go/ast"
 	"go/types"
+	"slices"
 
 	"github.com/trendvidia/caliper/pkg/analysis"
 	"golang.org/x/tools/go/packages"
@@ -267,6 +269,10 @@ func FindCallSitesByPattern(
 		}
 	}
 
+	// callees is a map, and so is what the call graph is built from.
+	slices.SortFunc(results, func(a, b Match) int {
+		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column))
+	})
 	return results
 }
 
