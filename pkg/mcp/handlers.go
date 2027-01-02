@@ -316,6 +316,9 @@ func (s *Server) handleFindResourceLeak(ctx context.Context, req mcpsdk.CallTool
 		prog.send(2, 3, "Analyzing resource leaks...")
 	}
 	findings := s.runTemplate(path, engine, tmpl)
+	if err := tmpl.Err(); err != nil {
+		return errorResult("%v. Pass the method that releases it as release_method.", err), nil
+	}
 	if prog.active() {
 		prog.send(3, 3, "Done")
 	}

@@ -7,23 +7,26 @@ import (
 	"fmt"
 	"go/ast"
 	"strings"
+	"sync/atomic"
 
 	"github.com/trendvidia/caliper/pkg/analysis/cfg"
 	"github.com/trendvidia/caliper/pkg/analysis/patterns"
 )
 
-// ResourceLeak detects resources that are acquired but not released on
-// all paths to function exit.
-//
-// Internally, this compiles to: for each block where acquire_pattern
-// matches, check AF(release_method) — i.e., on ALL paths from the
-// acquisition to function exit, the release method must be called.
-//
-// The MCP tool hides this: the user just says "find os.Open without Close".
+// ResourceLeak detects resources that are acquired and still held at a return
+// or the end of the function, on any path: not released, and not returned,
+// stored or passed to code that can release them. A path on which the
+// acquisition failed holds nothing.
 type ResourceLeak struct {
 	AcquirePattern *patterns.Pattern
 	ReleaseMethod  string // e.g., "Close", "Unlock"
-	Severity       cfg.Quantifier
+	// Severity has no effect: a path without release is reported with either
+	// value. AnyPath used to report the paths that do release.
+	Severity cfg.Quantifier
+
+	bodies bodies
+	// what Analyze saw, for Err
+	matched, releasable atomic.Int64
 }
 
 func NewResourceLeak(acquirePattern string, releaseMethod string, allPaths bool) (*ResourceLeak, error) {
@@ -45,6 +48,15 @@ func NewResourceLeak(acquirePattern string, releaseMethod string, allPaths bool)
 	}, nil
 }
 
+// Err returns an error if the acquisitions found so far return nothing that has
+// the release method. No finding does not mean that there is no leak then.
+func (rl *ResourceLeak) Err() error {
+	if rl.matched.Load() > 0 && rl.releasable.Load() == 0 {
+		return fmt.Errorf("nothing that %s returns has a method %s", rl.AcquirePattern, rl.ReleaseMethod)
+	}
+	return nil
+}
+
 func (rl *ResourceLeak) Name() string { return "resource_leak" }
 
 func (rl *ResourceLeak) Analyze(ctx *TemplateContext) []Finding {
@@ -59,17 +71,17 @@ func (rl *ResourceLeak) Analyze(ctx *TemplateContext) []Finding {
 			}
 
 			// Step 2: Determine the variable that holds the resource.
-			resourceVar := findResourceVar(node)
-			if resourceVar == "" {
+			r := rl.resourceOf(ctx, node)
+			if r == nil {
 				continue
 			}
+			resourceVar := r.v.Name()
+			if r.field != "" {
+				resourceVar += "." + r.field
+			}
 
-			// Step 3: Build a predicate that checks for $resource.Release().
-			releasePred := rl.buildReleasePredicate(resourceVar)
-
-			// Step 4: Check if release is reachable on all paths from here.
-			// This is the CTL query: AF(release) from this block.
-			violations := cfg.Reachable(ctx.CFG, block, releasePred, rl.Severity)
+			// Step 3: Find the paths that end with the resource still held.
+			violations := r.unreleased(ctx.CFG, block, node)
 
 			if len(violations) > 0 {
 				findings = append(findings, Finding{
@@ -92,53 +104,51 @@ func (rl *ResourceLeak) Analyze(ctx *TemplateContext) []Finding {
 	return findings
 }
 
-func (rl *ResourceLeak) buildReleasePredicate(resourceVar string) cfg.NodePredicate {
-	return func(_ *cfg.Block, node ast.Node) bool {
-		// Look for $resource.Release() call — either direct or deferred.
-		var callExpr *ast.CallExpr
-		switch n := node.(type) {
-		case *ast.ExprStmt:
-			c, ok := n.X.(*ast.CallExpr)
-			if !ok {
-				return false
-			}
-			callExpr = c
-		case *ast.DeferStmt:
-			callExpr = n.Call
-		default:
-			return false
-		}
-		sel, ok := callExpr.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return false
-		}
-		if sel.Sel.Name != rl.ReleaseMethod {
-			return false
-		}
-		// Check receiver matches the resource variable.
-		if ident, ok := sel.X.(*ast.Ident); ok {
-			return ident.Name == resourceVar
-		}
-		return false
+// resourceOf returns what "f, err := os.Open(path)" acquires: f, with err to
+// tell if there is one. It returns nil if that is not a variable of the
+// function, as in "s.f, err = os.Open(path)", which keeps the resource for
+// longer than the function runs.
+func (rl *ResourceLeak) resourceOf(ctx *TemplateContext, node ast.Node) *resource {
+	assign, ok := node.(*ast.AssignStmt)
+	if !ok {
+		return nil
 	}
+	info := ctx.Func.Info
+	id, ok := assign.Lhs[0].(*ast.Ident)
+	if !ok || id.Name == "_" {
+		return nil
+	}
+	v := info.ObjectOf(id)
+	if v == nil || v.Pkg() == nil || v.Parent() == v.Pkg().Scope() {
+		return nil
+	}
+	rl.matched.Add(1)
+	field, ok := releasedBy(v.Type(), rl.ReleaseMethod)
+	if !ok {
+		return nil // the pattern also matches calls that return something else
+	}
+	rl.releasable.Add(1)
+	r := &resource{field: field, engine: ctx.Engine, bodies: &rl.bodies, info: info, v: v, release: rl.ReleaseMethod}
+	for _, l := range assign.Lhs[1:] {
+		if id, ok := l.(*ast.Ident); ok && id.Name != "_" {
+			if obj := info.ObjectOf(id); obj != nil && (isErrorType(obj.Type()) || isBoolType(obj.Type().Underlying())) {
+				r.guard = obj
+			}
+		}
+	}
+	if results := ctx.Func.Func.Type.Results; results != nil {
+		for _, field := range results.List {
+			for _, name := range field.Names {
+				r.result = r.result || info.Defs[name] == v
+			}
+		}
+	}
+	return r
 }
 
 // --------------------------------------------------------------------------
 // Helpers
 // --------------------------------------------------------------------------
-
-// findResourceVar returns the variable that holds the acquired resource: "f"
-// for "f, err := os.Open(path)". It returns "" if that is not a plain
-// variable, as in "s.f, err = os.Open(path)", which keeps the resource for
-// longer than the function runs.
-func findResourceVar(node ast.Node) string {
-	if assign, ok := node.(*ast.AssignStmt); ok {
-		if ident, ok := assign.Lhs[0].(*ast.Ident); ok && ident.Name != "_" {
-			return ident.Name
-		}
-	}
-	return ""
-}
 
 func formatPathExplanation(violations []cfg.PathResult) string {
 	var parts []string

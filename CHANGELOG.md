@@ -33,6 +33,15 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Fixed
 
+- **`find_resource_leak` no longer reports correct code** (#103). It reported
+  the return after a failed `os.Open`, a resource that is returned, stored or
+  passed on, and a `Close` in a condition. `add_missing_cleanup` uses this
+  check, and **added a second `defer f.Close()`** to code that had one. New is
+  the body of an `*http.Response`. A `release_method` that nothing has is an
+  error. `severity: any_path` reported the paths that do release.
+- **`find_sql_injection` finds the query wherever it is** (#104): after a
+  context, as in pgx, in a `return`, and in `db.QueryRow(...).Scan(...)`. It no
+  longer reports joined constants, and numbers.
 - **`format`, `max_findings` and `min_severity` work in each tool that reports
   findings** (#94), as the README says. Eight of them ignored all three, such as
   `find_lock_violation` and `find_resource_leak`.
