@@ -19,6 +19,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -705,9 +706,15 @@ func (s *Server) handleExplainMatch(ctx context.Context, req mcpsdk.CallToolRequ
 	// Add equivalences for richer matching.
 	pat = pat.WithEquivalences(s.iso)
 
+	if file, err = filepath.Abs(file); err != nil {
+		return errorResult("Resolving %s: %v", file, err), nil
+	}
+	if _, err := os.Stat(file); err != nil {
+		return errorResult("Cannot read the file: %v", err), nil
+	}
 	engine, err := analysis.NewEngineForFileWithOptions(file, s.engineOptions(file))
 	if err != nil {
-		return errorResult("Failed to load packages: %v", err), nil
+		return errorResult("Failed to load the package of %s: %v. Test files and files that a build constraint excludes are not loaded.", file, err), nil
 	}
 
 	type attempt struct {
@@ -719,12 +726,31 @@ func (s *Server) handleExplainMatch(ctx context.Context, req mcpsdk.CallToolRequ
 		Types    map[string]string `json:"types,omitempty"`
 	}
 
+	// Names and lines are those of the file itself, whatever a //line comment
+	// says.
+	var syntax *ast.File
+	for _, pkg := range engine.Packages() {
+		for _, f := range pkg.Syntax {
+			if engine.Fset().File(f.FileStart).Name() == file {
+				syntax = f
+			}
+		}
+	}
+	if syntax == nil {
+		return errorResult("%s is not in the package that was loaded", file), nil
+	}
+
 	var attempts []attempt
 	var bestMatch *attempt
+	walked := false
 
 	engine.Walk(func(pkg *packages.Package, f *ast.File, node ast.Node, info *types.Info) bool {
-		pos := engine.Fset().Position(node.Pos())
-		if pos.Filename != file || pos.Line != line {
+		if f != syntax {
+			return false
+		}
+		walked = true
+		pos := engine.Fset().PositionFor(node.Pos(), false)
+		if pos.Line != line {
 			return true
 		}
 
@@ -751,6 +777,15 @@ func (s *Server) handleExplainMatch(ctx context.Context, req mcpsdk.CallToolRequ
 		attempts = append(attempts, a)
 		return true
 	})
+
+	// Without an attempt there is nothing to explain, and "matched": false
+	// would read as "the pattern does not match" (#68).
+	if !walked {
+		return errorResult("%s is not analyzed: it is generated or imports \"C\", and the engine block of .caliper.pxf skips such files", file), nil
+	}
+	if len(attempts) == 0 {
+		return errorResult("No code starts on line %d of %s", line, file), nil
+	}
 
 	result := map[string]any{
 		"pattern":  pattern,
@@ -1094,7 +1129,7 @@ func (s *Server) handleExplainFinding(ctx context.Context, req mcpsdk.CallToolRe
 
 	var matched *templates.Finding
 	for i, f := range allFindings {
-		if f.Location.Line == line && strings.HasSuffix(f.Location.File, file) {
+		if f.Location.Line == line && namesFile(file, f.Location.File) {
 			matched = &allFindings[i]
 			break
 		}
@@ -1117,7 +1152,7 @@ func (s *Server) handleExplainFinding(ctx context.Context, req mcpsdk.CallToolRe
 		for _, fc := range engine.FuncNodes() {
 			funcPos := engine.Fset().Position(fc.Func.Pos())
 			funcEnd := engine.Fset().Position(fc.Func.End())
-			if !strings.HasSuffix(funcPos.Filename, file) {
+			if !namesFile(file, funcPos.Filename) {
 				continue
 			}
 			if line < funcPos.Line || line > funcEnd.Line {
@@ -1178,6 +1213,13 @@ func (s *Server) handleExplainFinding(ctx context.Context, req mcpsdk.CallToolRe
 	}
 
 	return jsonResult(result), nil
+}
+
+// namesFile reports whether name, which may be relative to any directory above
+// the file, as in a finding's loc, names the file at path.
+func namesFile(name, path string) bool {
+	name = filepath.Clean(name)
+	return name == path || strings.HasSuffix(path, string(filepath.Separator)+name)
 }
 
 // templateForKind delegates to templates.ByKind. Kept as a method
