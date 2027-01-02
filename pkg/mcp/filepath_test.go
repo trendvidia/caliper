@@ -102,6 +102,14 @@ func queryX(db *sql.DB, r *http.Request) {
 }
 `
 
+// graphSource is for the tools that build a call graph. It imports nothing,
+// because the graph takes in all that is imported.
+const graphSource = `package testpkg
+
+func flowX(v *in)    { sink(v.s) }
+func closeX(f *file) { f.Close() }
+`
+
 type pathTool struct {
 	name    string
 	handler mcpserver.ToolHandlerFunc
@@ -133,6 +141,11 @@ func TestMCP_FilePath(t *testing.T) {
 		"bb.go":     strings.ReplaceAll(filePathSource, "X", "B"),
 		"rules.gcl": "version = 1\nname = \"r\"\nrules = [\n  { name = \"remove\" severity = \"info\" match = \"os.Remove($x)\" }\n]\n",
 	})
+	graph := setupMCPProject(t, map[string]string{
+		"aa.go":   strings.ReplaceAll(graphSource, "X", "A"),
+		"bb.go":   strings.ReplaceAll(graphSource, "X", "B"),
+		"defs.go": "package testpkg\n\ntype in struct{ s string }\ntype file struct{}\n\nfunc (*file) Close() {}\nfunc sink(string)    {}\n",
+	})
 	s := newTestServer(t, "test")
 	closes := map[string]any{"pattern": "$x.Close()"}
 	tools := []pathTool{
@@ -152,7 +165,7 @@ func TestMCP_FilePath(t *testing.T) {
 		{"find_context_misuse", s.handleFindContextMisuse, nil},
 		{"find_slice_append_race", s.handleFindSliceAppendRace, nil},
 		{"find_defer_in_loop", s.handleFindDeferInLoop, nil},
-		{"find_taint_flow", s.handleFindTaintFlow, map[string]any{"source_type": "*net/http.Request", "sink_function": "database/sql.Query"}},
+		{"find_taint_flow", s.handleFindTaintFlow, map[string]any{"source_type": "*testpkg.in", "sink_function": "testpkg.sink"}},
 		{"find_call_sites", s.handleFindCallSites, map[string]any{"function_pattern": "$x.Close()"}},
 		{"run_patterns", s.handleRunPatterns, map[string]any{"gcl_file": filepath.Join(dir, "rules.gcl")}},
 		{"check_paired_calls", s.handleCheckPairedCalls, map[string]any{"first_pattern": "$x.mu.Lock()", "second_pattern": "$x.mu.TryLock()"}},
@@ -164,6 +177,10 @@ func TestMCP_FilePath(t *testing.T) {
 	}
 	for _, tool := range tools {
 		t.Run(tool.name, func(t *testing.T) {
+			dir := dir
+			if tool.name == "find_taint_flow" || tool.name == "find_call_sites" {
+				dir = graph
+			}
 			all, _ := callPath(t, tool, dir)
 			if !strings.Contains(all, "aa.go") || !strings.Contains(all, "bb.go") {
 				t.Fatalf("the directory: %s", all)
@@ -179,8 +196,8 @@ func TestMCP_FilePath(t *testing.T) {
 			}
 		})
 	}
-	if n := s.cache.size(); n != 1 {
-		t.Errorf("%d engines loaded, want 1: a file is answered from its directory's", n)
+	if n := s.cache.size(); n != 2 {
+		t.Errorf("%d engines loaded, want one for each directory: a file is answered from its directory's", n)
 	}
 }
 
@@ -242,6 +259,22 @@ func TestMCP_FilePath_Error(t *testing.T) {
 	}
 }
 
+const applySource = `package testpkg
+
+import "os"
+
+func closeX(f *os.File) { _ = f.Close() }
+
+func leakX() error {
+	f, err := os.Open("a")
+	if err != nil {
+		return err
+	}
+	_ = f.Name()
+	return nil
+}
+`
+
 // TestMCP_FilePath_Apply: a transform of a file writes that file only.
 func TestMCP_FilePath_Apply(t *testing.T) {
 	rewrite := map[string]any{"match": "$x.Close()", "replace": "$x.Sync()"}
@@ -250,8 +283,8 @@ func TestMCP_FilePath_Apply(t *testing.T) {
 	for name, args := range map[string]map[string]any{"apply_transform": rewrite, "migrate_api": migrate, "add_missing_cleanup": cleanup} {
 		t.Run(name, func(t *testing.T) {
 			source := map[string]string{
-				"aa.go": strings.ReplaceAll(filePathSource, "X", "A"),
-				"bb.go": strings.ReplaceAll(filePathSource, "X", "B"),
+				"aa.go": strings.ReplaceAll(applySource, "X", "A"),
+				"bb.go": strings.ReplaceAll(applySource, "X", "B"),
 			}
 			dir := setupMCPProject(t, source)
 			s := newTestServer(t, "test")
