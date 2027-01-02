@@ -71,7 +71,7 @@ Caliper exposes 26 MCP tools across seven categories.
 | `find_resource_leak` | Missing cleanup on all code paths (files, connections, locks) |
 | `find_unchecked_error` | Errors assigned but never checked before overwrite |
 | `find_error_swallow` | Explicitly discarded errors (`_ = f()`, `f, _ := os.Open()`) with severity tiers |
-| `find_lock_violation` | Mutex discipline: missing unlock, double lock, RLock/RUnlock pairs |
+| `find_lock_violation` | Mutex discipline: missing unlock, double lock, RLock/RUnlock pairs, blocking while locked |
 | `find_defer_in_loop` | Defer inside for/range loops (accumulates until function returns) |
 | `find_context_misuse` | `context.Background()` when parent context available (outside deferred cleanups), `context.TODO()` in production |
 

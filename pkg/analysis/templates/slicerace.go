@@ -190,7 +190,7 @@ func appendInLockedBlock(body *ast.BlockStmt, pos token.Pos) bool {
 			if deferredUnlock {
 				return false
 			}
-			if _, kind := extractLockCall(m); kind == "Unlock" || kind == "RUnlock" {
+			if kind := lockMethod(m); kind == "Unlock" || kind == "RUnlock" {
 				deferredUnlock = true
 			}
 			return !deferredUnlock

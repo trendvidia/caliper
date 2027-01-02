@@ -5,8 +5,8 @@ package templates
 
 import (
 	"go/ast"
-	"go/token"
 	"go/types"
+	"strings"
 
 	"github.com/trendvidia/caliper/pkg/analysis/cfg"
 )
@@ -36,56 +36,56 @@ func newUnlockHelpers(ctx *TemplateContext) *unlockHelpers {
 	return h
 }
 
-// releases reports whether call unlocks mutex, a variable of the caller, by
-// unlockMethod on every path through the function it calls.
-//
-// A function that also locks the mutex is not a release: it either hands the
-// lock back held, or deadlocks.
-func (h *unlockHelpers) releases(call *ast.CallExpr, mutex types.Object, unlockMethod string) bool {
+// releases reports whether call unlocks mutex, as the caller names it, by
+// unlockMethod on every path through the function it calls, and leaves it
+// unlocked. The function may take the mutex again after the release, as long
+// as it releases that too; one that takes it first deadlocks, and is no
+// release.
+func (h *unlockHelpers) releases(call *ast.CallExpr, mutex lockRef, unlockMethod string) bool {
 	return h.follow(call, mutex, unlockMethod, make(map[*ast.FuncDecl]bool))
 }
 
-func (h *unlockHelpers) follow(call *ast.CallExpr, mutex types.Object, unlockMethod string, active map[*ast.FuncDecl]bool) bool {
-	if mutex == nil {
-		return false
-	}
+func (h *unlockHelpers) follow(call *ast.CallExpr, mutex lockRef, unlockMethod string, active map[*ast.FuncDecl]bool) bool {
 	decl := h.declOf(call)
 	if decl == nil || active[decl] {
 		return false
 	}
-	inner := h.nameInside(call, decl, mutex)
-	if inner == nil {
+	inner, ok := h.nameInside(call, decl, mutex)
+	if !ok {
 		return false
 	}
 	active[decl] = true
 	defer delete(active, decl)
 
-	lockMethod := "Lock"
-	if unlockMethod == "RUnlock" {
-		lockMethod = "RLock"
-	}
-	unlocks, locks := false, false
-	pred := func(_ *cfg.Block, n ast.Node) bool {
-		if h.isLockCallOn(n, inner, unlockMethod) {
-			return true
+	info := h.ctx.Func.Info
+	released := func(n ast.Node) bool {
+		if l, ok := lockCallOf(info, n); ok {
+			return l.ref == inner && l.method == unlockMethod
 		}
 		c, ok := n.(*ast.CallExpr)
 		return ok && h.follow(c, inner, unlockMethod, active)
 	}
-	ast.Inspect(decl.Body, func(n ast.Node) bool {
-		if n != nil {
-			locks = locks || h.isLockCallOn(n, inner, lockMethod)
-			unlocks = unlocks || pred(nil, n)
-		}
-		return !locks
-	})
 	// A function no path leaves has no path that misses the unlock either,
 	// so the unlock has to be there.
-	if locks || !unlocks {
+	if !runs(info, decl.Body, inner, released) {
 		return false
 	}
-	g := cfg.Build(h.ctx.Fset, decl, h.ctx.Func.Info)
-	return len(cfg.Reachable(g, g.Entry, pred, cfg.AllPaths)) == 0
+	takes := func(n ast.Node) bool {
+		l, ok := lockCallOf(info, n)
+		return ok && l.ref == inner && !l.unlocks()
+	}
+	g := cfg.Build(h.ctx.Fset, decl, info)
+	held := false
+	walkFrom(beforeEntry(g), 0, func(n ast.Node) bool {
+		held = held || takes(n)
+		return !held && !runs(info, n, inner, released)
+	}, func([]int) { held = true })
+	for _, b := range g.Blocks {
+		for i, n := range b.Nodes {
+			held = held || takes(n) && len(exitsHolding(info, g, b, i, inner, released)) > 0
+		}
+	}
+	return !held
 }
 
 // declOf returns the declaration of the function call names, or nil when it
@@ -115,59 +115,73 @@ func (h *unlockHelpers) declOf(call *ast.CallExpr) *ast.FuncDecl {
 	return h.decls[fn.Origin()]
 }
 
-// nameInside returns the variable that holds the caller's mutex inside decl:
-// the same one when it is package-level, or the receiver or parameter that
-// call passes it as. It is nil when decl is not given the mutex.
-func (h *unlockHelpers) nameInside(call *ast.CallExpr, decl *ast.FuncDecl, mutex types.Object) types.Object {
-	if mutex.Pkg() != nil && mutex.Parent() == mutex.Pkg().Scope() {
-		return mutex
-	}
+// nameInside returns what the caller's mutex is called inside decl: the same
+// when it is reached from a package-level variable, or from the receiver or a
+// parameter when call passes the mutex or something it is a field of. It is
+// false when decl is not given the mutex.
+func (h *unlockHelpers) nameInside(call *ast.CallExpr, decl *ast.FuncDecl, mutex lockRef) (lockRef, bool) {
 	info := h.ctx.Func.Info
-	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && decl.Recv != nil && h.refersTo(sel.X, mutex) {
-		if names := decl.Recv.List[0].Names; len(names) == 1 {
-			return info.Defs[names[0]]
+	if pkg := mutex.base.Pkg(); pkg != nil && mutex.base.Parent() == pkg.Scope() {
+		return mutex, true
+	}
+	// through returns mutex as reached from name, which holds passed
+	through := func(passed ast.Expr, name *ast.Ident) (lockRef, bool) {
+		ref, ok := lockRefOf(info, passed)
+		if !ok || ref.base != mutex.base {
+			return lockRef{}, false
 		}
-		return nil
+		rest, ok := strings.CutPrefix(mutex.path, ref.path)
+		if !ok || info.Defs[name] == nil {
+			return lockRef{}, false
+		}
+		return lockRef{info.Defs[name], rest}, true
+	}
+	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && decl.Recv != nil {
+		if names := decl.Recv.List[0].Names; len(names) == 1 {
+			if ref, ok := through(sel.X, names[0]); ok {
+				return ref, true
+			}
+		}
 	}
 	i := 0
 	for _, field := range decl.Type.Params.List {
 		for _, name := range field.Names {
-			if i < len(call.Args) && h.refersTo(call.Args[i], mutex) {
-				return info.Defs[name]
+			if i < len(call.Args) {
+				if ref, ok := through(call.Args[i], name); ok {
+					return ref, true
+				}
 			}
 			i++
 		}
 	}
-	return nil
+	return lockRef{}, false
 }
 
-// refersTo reports whether e is obj or its address.
-func (h *unlockHelpers) refersTo(e ast.Expr, obj types.Object) bool {
-	e = ast.Unparen(e)
-	if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
-		e = ast.Unparen(u.X)
+// takenForCaller reports whether the function being analyzed takes lock for
+// its caller to release: it never releases the mutex itself, and a function
+// of the package that calls it releases that field and does not take it.
+func (h *unlockHelpers) takenForCaller(ctx *TemplateContext, lock lockCall) bool {
+	info := ctx.Func.Info
+	field := lockedVar(info, lock)
+	uses := func(body ast.Node, unlocks bool) bool {
+		return contains(body, func(n ast.Node) bool {
+			l, ok := lockCallOf(info, n)
+			return ok && l.unlocks() == unlocks && lockedVar(info, l) == field
+		})
 	}
-	id, ok := e.(*ast.Ident)
-	return ok && h.ctx.Func.Info.Uses[id] == obj
-}
-
-// isLockCallOn reports whether n is the statement mutex.method() or its defer.
-func (h *unlockHelpers) isLockCallOn(n ast.Node, mutex types.Object, method string) bool {
-	if name, kind := extractLockCall(n); name == "" || kind != method {
+	if field == nil || uses(ctx.Func.Func.Body, true) {
 		return false
 	}
-	return h.ctx.Func.Info.Uses[lockCallReceiver(n)] == mutex
-}
-
-// lockCallReceiver returns the identifier before the dot of a statement
-// extractLockCall accepts.
-func lockCallReceiver(n ast.Node) *ast.Ident {
-	var call ast.Expr
-	switch n := n.(type) {
-	case *ast.ExprStmt:
-		call = n.X
-	case *ast.DeferStmt:
-		call = n.Call
+	for _, d := range h.decls {
+		if d == ctx.Func.Func || !uses(d.Body, true) || uses(d.Body, false) {
+			continue
+		}
+		if contains(d.Body, func(n ast.Node) bool {
+			c, ok := n.(*ast.CallExpr)
+			return ok && h.declOf(c) == ctx.Func.Func
+		}) {
+			return true
+		}
 	}
-	return call.(*ast.CallExpr).Fun.(*ast.SelectorExpr).X.(*ast.Ident)
+	return false
 }

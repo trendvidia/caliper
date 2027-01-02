@@ -14,11 +14,15 @@ import (
 func TestMCP_FindLockViolation_Coverage(t *testing.T) {
 	const decls = `package testpkg
 
-import "sync"
+import (
+	"io"
+	"sync"
+)
 
 type C struct {
-	mu sync.Mutex
-	n  int
+	mu  sync.Mutex
+	n   int
+	out io.Writer
 }
 
 var mu sync.Mutex
@@ -32,15 +36,26 @@ var rw sync.RWMutex
 func f(b bool) { mu.Lock(); if b { return }; mu.Unlock() }`, true},
 		{"wrong kind", "RLock() released by Unlock(), or Lock() by RUnlock()", `
 func f() { rw.RLock(); rw.Unlock() }`, true},
-		{"blocking on a branch", "on a branch between", `
-func f(b bool, ch chan int) { mu.Lock(); if b { ch <- 1 }; mu.Unlock() }`, true},
+		{"field", "A mutex is followed as a variable or as a field", `
+func f(c *C) { c.mu.Lock(); c.n++ }`, true},
+		{"double lock", "Locking a mutex the function already holds", `
+func f() { mu.Lock(); mu.Lock(); mu.Unlock() }`, true},
+		{"blocking", "A channel send or receive", `
+func f(ch chan int) { mu.Lock(); ch <- 1; mu.Unlock() }`, true},
+		{"blocking under a defer", "a lock that a defer releases included", `
+func f(ch chan int) { mu.Lock(); defer mu.Unlock(); <-ch }`, true},
 
-		{"field", "Anything about a mutex reached through a field", `
-func f(c *C) { c.mu.Lock(); c.n++ }`, false},
-		{"double lock", "Locking a mutex twice", `
-func f() { mu.Lock(); mu.Lock(); mu.Unlock() }`, false},
-		{"blocking with no branch", "A blocking operation with no branch between it and the Lock()", `
-func f(ch chan int) { mu.Lock(); ch <- 1; mu.Unlock() }`, false},
+		{"index", "A mutex reached through an index or a call", `
+func f(cs []*C) { cs[0].mu.Lock(); cs[0].n++ }`, false},
+		{"deadlock in a helper", "A called function that takes a mutex its caller already holds", `
+func g() { mu.Lock(); defer mu.Unlock() }
+func f() { mu.Lock(); defer mu.Unlock(); g() }`, false},
+		{"own stream", "A write to a stream in the same struct as the mutex", `
+func f(c *C) { c.mu.Lock(); defer c.mu.Unlock(); c.out.Write(nil) }`, false},
+		{"another kind of lock", "A Lock() whose result is used, or that takes arguments", `
+type L struct{}
+func (L) Lock() error { return nil }
+func f(l L) { l.Lock() }`, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			srv, err := NewServer("test")

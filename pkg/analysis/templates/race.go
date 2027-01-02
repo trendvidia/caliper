@@ -525,8 +525,7 @@ func stmtHasLockCall(stmt ast.Stmt) bool {
 		if found {
 			return false
 		}
-		name, kind := extractLockCall(n)
-		if name != "" && (kind == "Lock" || kind == "RLock") {
+		if kind := lockMethod(n); kind == "Lock" || kind == "RLock" {
 			found = true
 		}
 		return !found
@@ -540,8 +539,7 @@ func stmtHasUnlockCall(stmt ast.Stmt) bool {
 		if found {
 			return false
 		}
-		name, kind := extractLockCall(n)
-		if name != "" && (kind == "Unlock" || kind == "RUnlock") {
+		if kind := lockMethod(n); kind == "Unlock" || kind == "RUnlock" {
 			found = true
 		}
 		return !found

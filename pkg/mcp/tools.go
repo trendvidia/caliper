@@ -260,21 +260,25 @@ var findLockViolationTool = mcpsdk.Tool{
 	Description: `Find lock/unlock discipline violations in concurrent code.
 
 Checks that a Lock() has a matching Unlock() on every path after it, and
-finds a lock held across an operation that may block. A function that the
+finds a mutex locked twice and a lock held across an operation that may block. A function that the
 locker calls, or passes mu.Unlock to, may do the unlocking: the call is
 followed to functions declared in the same package.
+
+A mutex is followed as a variable or as a field: mu, c.mu or c.state.mu.
 
 WHAT IT CATCHES:
   - mu.Lock() without mu.Unlock() on some path, such as an error return
   - RLock() released by Unlock(), or Lock() by RUnlock()
-  - A channel send or a call such as Read, Write or Wait on a branch between
-    mu.Lock() and a later mu.Unlock()
+  - Locking a mutex the function already holds, which deadlocks
+  - A channel send or receive, or a call such as Read, Write or Wait, while
+    the lock is held, a lock that a defer releases included
 
 WHAT IT DOES NOT CATCH:
-  - Anything about a mutex reached through a field: c.mu.Lock(). Only a
-    mutex that is a variable, or embedded so that c.Lock() locks it, is seen
-  - Locking a mutex twice
-  - A blocking operation with no branch between it and the Lock()
+  - A mutex reached through an index or a call: s.shards[i].mu.Lock()
+  - A called function that takes a mutex its caller already holds
+  - A write to a stream in the same struct as the mutex, w.out.Write under
+    w.mu, which is usually what the mutex is for
+  - A Lock() whose result is used, or that takes arguments
 
 So zero findings does not mean the locking is right.
 
