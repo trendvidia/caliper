@@ -62,6 +62,7 @@ func TestGolden_RenameMethod(t *testing.T) {
 	// Apply and verify output matches golden.
 	engine2, dir := setupTransformProject(t, input)
 	rw2, _ := NewRewriter(engine2, "$x.Close()", "$x.Release()")
+	rw2.AllowErrors = true // io.Closer has no Release yet
 	_, err = rw2.Apply()
 	if err != nil {
 		t.Fatal(err)

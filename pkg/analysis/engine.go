@@ -26,6 +26,7 @@ type Engine struct {
 	pkgs   []*packages.Package
 	failed []*packages.Package
 	opts   EngineOptions
+	load   *packages.Config // what the packages were loaded with
 
 	// The SSA program is most of what a call graph costs, in time and in
 	// memory, so the graphs of all algorithms are built from one (#74).
@@ -280,6 +281,7 @@ func NewEngineWithOptions(dir string, opts EngineOptions, patterns ...string) (*
 		pkgs:   pkgs,
 		failed: failed,
 		opts:   opts,
+		load:   cfg,
 	}, nil
 }
 
@@ -612,7 +614,7 @@ func (e *Engine) Under(dir string) *Engine {
 	if len(pkgs) == 0 {
 		return nil
 	}
-	return &Engine{fset: e.fset, pkgs: pkgs, failed: within(e.failed), opts: e.opts}
+	return &Engine{fset: e.fset, pkgs: pkgs, failed: within(e.failed), opts: e.opts, load: e.load}
 }
 
 // FileLocation describes a position in source code.

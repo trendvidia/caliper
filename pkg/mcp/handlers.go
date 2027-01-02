@@ -607,6 +607,7 @@ func (s *Server) handleApplyTransform(ctx context.Context, req mcpsdk.CallToolRe
 		return errorResult("Invalid patterns: %v", err), nil
 	}
 	rw.InFile = engine.has
+	rw.AllowErrors = boolParam(req, "allow_errors")
 
 	var result *transform.Result
 	if preview {
@@ -616,7 +617,7 @@ func (s *Server) handleApplyTransform(ctx context.Context, req mcpsdk.CallToolRe
 		result, err = rw.Apply()
 	}
 	if err != nil {
-		return errorResult("Transform failed: %v", err), nil
+		return transformError("Transform", err), nil
 	}
 
 	return jsonResult(s.transformResultWithDiff(path, result)), nil
@@ -653,6 +654,7 @@ func (s *Server) handleMigrateAPI(ctx context.Context, req mcpsdk.CallToolReques
 
 	migration := transform.NewAPIMigration(engine.Engine, rules, updateImports)
 	migration.InFile = engine.has
+	migration.AllowErrors = boolParam(req, "allow_errors")
 
 	var result *transform.Result
 	if preview {
@@ -662,7 +664,7 @@ func (s *Server) handleMigrateAPI(ctx context.Context, req mcpsdk.CallToolReques
 		result, err = migration.Apply()
 	}
 	if err != nil {
-		return errorResult("Migration failed: %v", err), nil
+		return transformError("Migration", err), nil
 	}
 
 	return jsonResult(s.transformResultWithDiff(path, result)), nil
@@ -688,6 +690,7 @@ func (s *Server) handleAddMissingCleanup(ctx context.Context, req mcpsdk.CallToo
 		return errorResult("Invalid parameters: %v", err), nil
 	}
 	inserter.InFile = engine.has
+	inserter.AllowErrors = boolParam(req, "allow_errors")
 
 	var result *transform.Result
 	if preview {
@@ -697,7 +700,7 @@ func (s *Server) handleAddMissingCleanup(ctx context.Context, req mcpsdk.CallToo
 		result, err = inserter.Apply()
 	}
 	if err != nil {
-		return errorResult("Cleanup insertion failed: %v", err), nil
+		return transformError("Cleanup insertion", err), nil
 	}
 
 	return jsonResult(s.transformResultWithDiff(path, result)), nil

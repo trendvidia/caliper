@@ -642,10 +642,11 @@ func hello() string { return "hi" }
 
 	// Apply a non-preview transform (should invalidate cache).
 	transformReq := makeRequest(map[string]any{
-		"match":   "hello()",
-		"replace": "howdy()",
-		"path":    dir,
-		"preview": false,
+		"match":        "hello()",
+		"replace":      "howdy()",
+		"path":         dir,
+		"preview":      false,
+		"allow_errors": true, // howdy is not declared yet
 	})
 	_, err = srv.handleApplyTransform(context.Background(), transformReq)
 	if err != nil {

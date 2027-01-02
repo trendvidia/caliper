@@ -437,7 +437,10 @@ EXAMPLES:
     replace: "fmt.Errorf(\"failed to %s: %w\", $desc, $err)"
 
 USE THIS TOOL WHEN: you need to make a consistent change to a code pattern
-across the codebase. Always use preview mode first to verify the changes.`,
+across the codebase. Always use preview mode first to verify the changes.
+
+Nothing is written if the changed code does not compile. Imports stay as they
+are: if the replacement needs another one, use migrate_api.`,
 	InputSchema: mcpsdk.ToolInputSchema{
 		Type: "object",
 		Properties: map[string]any{
@@ -457,6 +460,10 @@ across the codebase. Always use preview mode first to verify the changes.`,
 				"type":                 "object",
 				"description":          "Type constraints on metavariables (same as find_pattern).",
 				"additionalProperties": map[string]any{"type": "string"},
+			},
+			"allow_errors": map[string]any{
+				"type":        "boolean",
+				"description": "Write even if the changed code does not compile. Default: false, which writes nothing then. For changes made in steps, such as renaming the uses of a function before its declaration.",
 			},
 			"preview": map[string]any{
 				"type":        "boolean",
@@ -522,6 +529,10 @@ refactoring that involves changing how functions are called.`,
 				"type":        "string",
 				"description": "Directory, with everything below it, or one .go file to transform. Defaults to current working directory.",
 			},
+			"allow_errors": map[string]any{
+				"type":        "boolean",
+				"description": "Write even if the changed code does not compile. Default: false, which writes nothing then. For changes made in steps, such as renaming the uses of a function before its declaration.",
+			},
 			"preview": map[string]any{
 				"type":        "boolean",
 				"description": "If true (default), show what would change without applying.",
@@ -567,6 +578,10 @@ and want to auto-fix them. Always preview first.`,
 			"path": map[string]any{
 				"type":        "string",
 				"description": "Directory, with everything below it, or one .go file. Defaults to current working directory.",
+			},
+			"allow_errors": map[string]any{
+				"type":        "boolean",
+				"description": "Write even if the changed code does not compile. Default: false, which writes nothing then. For changes made in steps, such as renaming the uses of a function before its declaration.",
 			},
 			"preview": map[string]any{
 				"type":        "boolean",

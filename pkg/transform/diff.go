@@ -25,6 +25,17 @@ func (r *Result) UnifiedDiff(contextLines int) []FileDiff {
 		contextLines = 3
 	}
 
+	if len(r.edits) > 0 {
+		var diffs []FileDiff
+		for _, e := range r.edits {
+			before, after := strings.Split(string(e.before), "\n"), strings.Split(string(e.after), "\n")
+			if diff := computeUnifiedDiff(e.file, before, after, contextLines); diff != "" {
+				diffs = append(diffs, FileDiff{File: e.file, Diff: diff})
+			}
+		}
+		return diffs
+	}
+
 	byFile := make(map[string][]Change)
 	for _, c := range r.Changes {
 		byFile[c.File] = append(byFile[c.File], c)

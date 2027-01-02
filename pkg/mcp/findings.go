@@ -5,8 +5,10 @@ package mcp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	mcpsdk "github.com/mark3labs/mcp-go/mcp"
@@ -260,6 +262,30 @@ func findCommonRoot(findings []templates.Finding) string {
 	return root
 }
 
+// maxCompileErrors is how many compile errors an answer lists. One wrong
+// replacement can cause an error at every place it was made.
+const maxCompileErrors = 20
+
+// shownErrors returns the first errors, and how many more there are.
+func shownErrors(errs []string) []string {
+	if more := len(errs) - maxCompileErrors; more > 0 {
+		return append(slices.Clone(errs[:maxCompileErrors]), fmt.Sprintf("and %d more", more))
+	}
+	return errs
+}
+
+// transformError is the answer to a transform that failed, what being the
+// kind of transform.
+func transformError(what string, err error) *mcpsdk.CallToolResult {
+	var compile *transform.CompileError
+	if errors.As(err, &compile) {
+		return errorResult("Nothing was written, because the changed code does not compile:\n%s\n"+
+			"Correct the transform. If the errors are intended, as when a declaration is renamed after its uses, pass allow_errors: true.",
+			strings.Join(shownErrors(compile.Errors), "\n"))
+	}
+	return errorResult("%s failed: %v", what, err)
+}
+
 // transformResultWithDiff wraps a transform.Result, adding unified diffs
 // so that LLMs can review changes before applying, and the warnings about the
 // config for path, which the caller may expect to have an effect here.
@@ -272,6 +298,12 @@ func (s *Server) transformResultWithDiff(path string, r *transform.Result) map[s
 	}
 	if len(r.Changes) > 0 {
 		m["diffs"] = r.UnifiedDiff(3)
+	}
+	if len(r.CompileErrors) > 0 {
+		m["compile_errors"] = shownErrors(r.CompileErrors)
+		if r.Preview {
+			m["note"] = "The changed code does not compile, so with preview: false nothing is written unless allow_errors is true."
+		}
 	}
 	if w := s.projectConfig(path).Warnings(); len(w) > 0 {
 		m["config_warnings"] = w
