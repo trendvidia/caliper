@@ -349,6 +349,26 @@ it fails, so that an empty report always means something ran.
 
 `rules` does not affect the MCP tools. An agent that calls one is asking for it.
 
+### Choosing what is loaded
+
+```
+engine {
+  build_tags = ["integration"]
+  skip_generated = false
+}
+```
+
+- `build_tags` also loads the files behind these tags.
+- `skip_generated` leaves out files with a `// Code generated` header.
+  Default: true.
+- `skip_cgo` leaves out files that import `"C"`. Default: true.
+- `max_cache_entries` is how many loaded codebases the MCP server keeps in
+  memory. Default: 3. It is read from the config where the server is started.
+
+The first three apply to `caliper-analyze` and to the MCP tools. They come from
+the config of the project analyzed. If that has no `engine` block, the MCP tools
+use the one where the server was started.
+
 ### Extending the unchecked-error allowlist
 
 `find_unchecked_error` ships with a small built-in allowlist of stdlib APIs

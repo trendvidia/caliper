@@ -26,8 +26,8 @@
 //
 // The workspace must be a buildable Go module (go.mod plus sources). The
 // project's `.caliper.pxf` (walked up from --workspace) is honored —
-// its severity overrides, its rules block (unless --rules is given), and its
-// infallible-method allowlists. Its engine block is not.
+// its severity overrides, its rules block (unless --rules is given), its
+// engine block, and its infallible-method allowlists.
 //
 // Exit codes:
 //
@@ -146,7 +146,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	state := templates.NewInfallibleState(cfg.Infallible())
 
-	engine, err := analysis.NewEngine(*workspace, "./...")
+	engine, err := analysis.NewEngineWithOptions(*workspace, cfg.EngineOptions(), "./...")
 	if err != nil {
 		return fmt.Errorf("load packages from %q: %w", *workspace, err)
 	}

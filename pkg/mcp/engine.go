@@ -14,7 +14,7 @@ import (
 )
 
 // Engine plumbing: defaultPath, getEngine, getEngineWithProgress,
-// projectConfig, runTemplate, invalidateEngine.
+// projectConfig, engineOptions, runTemplate, invalidateEngine.
 
 // defaultPath returns the given path or the configured default.
 func (s *Server) defaultPath(path string) string {
@@ -48,6 +48,7 @@ func (s *Server) getEngineWithProgress(path string, prog *progress) (*analysis.E
 		return nil, noop, fmt.Errorf("resolving path: %w", err)
 	}
 
+	opts := s.engineOptions(absPath)
 	var unlock func()
 	var source string
 	for {
@@ -58,8 +59,8 @@ func (s *Server) getEngineWithProgress(path string, prog *progress) (*analysis.E
 		// the caller, who is responsible for calling it once analysis is done.
 
 		// Taken before the load, so that an edit made during it is seen by
-		// the next call.
-		source = sourceFingerprint(key)
+		// the next call. Other options call for another load too.
+		source = fmt.Sprintf("%s %+v", sourceFingerprint(key), opts)
 		eng, loadedAt := s.cache.get(key)
 		if eng != nil && loadedAt == source {
 			return eng, unlock, nil
@@ -77,11 +78,6 @@ func (s *Server) getEngineWithProgress(path string, prog *progress) (*analysis.E
 		prog.send(0, 3, "Loading packages...")
 	}
 
-	opts := analysis.EngineOptions{
-		SkipGenerated: s.cfg.SkipGenerated(),
-		SkipCgo:       s.cfg.SkipCgo(),
-		BuildTags:     s.cfg.BuildTags(),
-	}
 	eng, err := analysis.NewEngineWithOptions(absPath, opts)
 	if err != nil {
 		unlock()
@@ -108,6 +104,15 @@ func (s *Server) projectConfig(path string) *config.Config {
 		return s.cfg
 	}
 	return cfg
+}
+
+// engineOptions returns the options to load path with: from the engine block
+// of its project's config, or the server's own if it has none.
+func (s *Server) engineOptions(path string) analysis.EngineOptions {
+	if cfg := s.projectConfig(path); cfg.HasEngine() {
+		return cfg.EngineOptions()
+	}
+	return s.cfg.EngineOptions()
 }
 
 // runTemplate runs tmpl against engine under the config for path: its

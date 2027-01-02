@@ -705,7 +705,7 @@ func (s *Server) handleExplainMatch(ctx context.Context, req mcpsdk.CallToolRequ
 	// Add equivalences for richer matching.
 	pat = pat.WithEquivalences(s.iso)
 
-	engine, err := analysis.NewEngineForFile(file)
+	engine, err := analysis.NewEngineForFileWithOptions(file, s.engineOptions(file))
 	if err != nil {
 		return errorResult("Failed to load packages: %v", err), nil
 	}

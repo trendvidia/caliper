@@ -15,6 +15,14 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Fixed
 
+- **The `engine` block of `.caliper.pxf` is applied** (#65).
+  `caliper-analyze` ignored it, so code behind a tag in `build_tags` was not
+  analyzed. The MCP tools took it from the directory the server was started
+  in, and now take it from the analyzed project first. Findings can appear in
+  a project that has this block.
+- **Setting one `engine` field no longer turns off the others' defaults**
+  (#65). With only `build_tags` set, `skip_generated` and `skip_cgo` were
+  false, and findings in generated code appeared. Write `false` to get that.
 - **A running MCP server sees edits** (#64). It answered from the code as it
   was at the first call, so a fixed finding stayed and a new bug was missed
   until a restart. Every call now checks the files of the module, and the

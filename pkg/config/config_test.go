@@ -4,9 +4,13 @@
 package config
 
 import (
+	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/trendvidia/protos"
 )
 
 func TestLoad_NoFile(t *testing.T) {
@@ -204,4 +208,55 @@ func TestLoad_DuplicateBindings(t *testing.T) {
 			t.Errorf("unchecked_error: got %q", got)
 		}
 	})
+}
+
+// TestEngineOptions_Defaults: an engine field left out keeps its documented
+// default, whatever else the block sets (#65).
+func TestEngineOptions_Defaults(t *testing.T) {
+	for _, c := range []struct {
+		text                       string
+		engine, skipGenerated, cgo bool
+	}{
+		{``, false, true, true},
+		{`engine {}`, true, true, true},
+		{`engine { build_tags = ["integration"] }`, true, true, true},
+		{`engine { skip_generated = false }`, true, false, true},
+		{`engine { skip_cgo = false }`, true, true, false},
+		{`engine { skip_generated = true skip_cgo = false }`, true, true, false},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".caliper.pxf"), []byte(c.text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := cfg.EngineOptions()
+		if cfg.HasEngine() != c.engine || opts.SkipGenerated != c.skipGenerated || opts.SkipCgo != c.cgo {
+			t.Errorf("%q: engine block %v, skip generated %v, skip cgo %v; want %v, %v, %v",
+				c.text, cfg.HasEngine(), opts.SkipGenerated, opts.SkipCgo, c.engine, c.skipGenerated, c.cgo)
+		}
+	}
+	var none *Config
+	if opts := none.EngineOptions(); none.HasEngine() || !opts.SkipGenerated || !opts.SkipCgo {
+		t.Errorf("no config: %+v", opts)
+	}
+}
+
+// TestVendoredAnnotations: buf compiles config.proto against our copy of the
+// annotations, and the generated Go links the one in protos. After an upgrade
+// of protos, copy the file again and run buf generate.
+func TestVendoredAnnotations(t *testing.T) {
+	want, err := fs.ReadFile(protos.Files, "pxf/annotations.proto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile("../../proto/pxf/annotations.proto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Error("proto/pxf/annotations.proto differs from the one in github.com/trendvidia/protos")
+	}
 }

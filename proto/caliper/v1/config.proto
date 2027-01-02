@@ -5,6 +5,8 @@ syntax = "proto3";
 
 package caliper.v1;
 
+import "pxf/annotations.proto";
+
 option go_package = "github.com/trendvidia/caliper/pkg/caliperpb";
 
 // Config is the top-level Caliper configuration.
@@ -38,14 +40,18 @@ message RulesConfig {
 }
 
 // EngineConfig controls package loading.
+//
+// A bool cannot tell "false" from "left out", so one that defaults to true
+// says so with (pxf.default), which the decoder applies (#65).
 message EngineConfig {
   // Skip files with "// Code generated" headers. Default: true.
-  bool skip_generated = 1;
+  bool skip_generated = 1 [(pxf.default) = "true"];
   // Skip files that import "C". Default: true.
-  bool skip_cgo = 2;
+  bool skip_cgo = 2 [(pxf.default) = "true"];
   // Build tags for package loading.
   repeated string build_tags = 3;
-  // LRU engine cache size. Default: 8.
+  // LRU engine cache size of the MCP server, read from the config where the
+  // server is started. Default: 3.
   int32 max_cache_entries = 4;
 }
 

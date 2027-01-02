@@ -12,6 +12,7 @@ import (
 	"github.com/trendvidia/protowire-go/encoding/pxf"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/trendvidia/caliper/pkg/analysis"
 	pb "github.com/trendvidia/caliper/pkg/caliperpb"
 )
 
@@ -34,7 +35,8 @@ func Load(dir string) (*Config, error) {
 	}
 
 	var msg pb.Config
-	if err := pxf.Unmarshal(data, &msg); err != nil {
+	// UnmarshalFull, because Unmarshal does not apply (pxf.default)
+	if _, err := pxf.UnmarshalFull(data, &msg); err != nil {
 		return nil, err
 	}
 	return &Config{pb: &msg}, nil
@@ -134,6 +136,20 @@ func (c *Config) DefaultPath() string {
 		return c.pb.Defaults.Path
 	}
 	return "."
+}
+
+// HasEngine reports whether the config has an engine block.
+func (c *Config) HasEngine() bool {
+	return c != nil && c.pb.GetEngine() != nil
+}
+
+// EngineOptions returns the options to load packages with.
+func (c *Config) EngineOptions() analysis.EngineOptions {
+	return analysis.EngineOptions{
+		SkipGenerated: c.SkipGenerated(),
+		SkipCgo:       c.SkipCgo(),
+		BuildTags:     c.BuildTags(),
+	}
 }
 
 // SkipGenerated returns the configured value, defaulting to true.

@@ -4,6 +4,7 @@ go 1.26.2
 
 require (
 	github.com/mark3labs/mcp-go v0.57.0
+	github.com/trendvidia/protos v0.1.4
 	github.com/trendvidia/protowire-go v1.13.0
 	golang.org/x/tools v0.51.0
 	google.golang.org/protobuf v1.36.12
