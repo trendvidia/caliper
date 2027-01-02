@@ -22,6 +22,15 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Fixed
 
+- **The MCP tools take a file as `path`** (#73), as their descriptions said.
+  It failed with "not a directory". The file's directory is analyzed, and only
+  what is in the file is reported, or written by a transform. A taint flow is
+  in the file its sink is in. A file that is not analyzed, such as a test file,
+  gives an error that says why. `dir/...`, also as `defaults.path`, is `dir`.
+- **`check_path_property` says where an `always_after` violation is** (#73).
+  The location was often empty.
+- **A transform of a fork of the standard library changes the fork** (#73). It
+  named, and with `"preview": false` wrote, the files of the installed Go.
 - **A call on a directory answers for that directory** (#67). If a parent was
   analyzed earlier in the same server, the MCP tools also reported findings
   from outside the directory, and `apply_transform`, `migrate_api` and

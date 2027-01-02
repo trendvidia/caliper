@@ -101,10 +101,13 @@ func (s *Server) handleFindPattern(ctx context.Context, req mcpsdk.CallToolReque
 	// Negative mode: find functions where the pattern is absent.
 	if boolParam(req, "negative") {
 		neg := patterns.NewNegative(p)
-		absences := neg.MatchAbsence(engine)
+		absences := neg.MatchAbsence(engine.Engine)
 
 		var hits []map[string]any
 		for _, m := range absences {
+			if !engine.has(m.File) {
+				continue
+			}
 			hit := map[string]any{
 				"loc": fmt.Sprintf("%s:%d", m.File, m.Line),
 			}
@@ -199,6 +202,9 @@ func (s *Server) handleFindTypeUsage(ctx context.Context, req mcpsdk.CallToolReq
 			continue
 		}
 		for _, file := range pkg.Syntax {
+			if engine.file != nil && engine.file != file {
+				continue
+			}
 			ast.Inspect(file, func(n ast.Node) bool {
 				if n == nil {
 					return false
@@ -432,7 +438,7 @@ func (s *Server) handleCheckPathProperty(ctx context.Context, req mcpsdk.CallToo
 	var findings []templates.Finding
 
 	for _, fc := range engine.FuncNodes() {
-		tctx := templates.BuildContext(engine, fc)
+		tctx := templates.BuildContext(engine.Engine, fc)
 		g := tctx.CFG
 
 		fromPred := patternPredicate(fromPat, fc.Info)
@@ -596,10 +602,11 @@ func (s *Server) handleApplyTransform(ctx context.Context, req mcpsdk.CallToolRe
 		prog.send(2, 3, "Applying transformation...")
 	}
 
-	rw, err := transform.NewRewriter(engine, matchPat, replacePat)
+	rw, err := transform.NewRewriter(engine.Engine, matchPat, replacePat)
 	if err != nil {
 		return errorResult("Invalid patterns: %v", err), nil
 	}
+	rw.InFile = engine.has
 
 	var result *transform.Result
 	if preview {
@@ -644,7 +651,8 @@ func (s *Server) handleMigrateAPI(ctx context.Context, req mcpsdk.CallToolReques
 	}
 	defer release()
 
-	migration := transform.NewAPIMigration(engine, rules, updateImports)
+	migration := transform.NewAPIMigration(engine.Engine, rules, updateImports)
+	migration.InFile = engine.has
 
 	var result *transform.Result
 	if preview {
@@ -675,10 +683,11 @@ func (s *Server) handleAddMissingCleanup(ctx context.Context, req mcpsdk.CallToo
 	}
 	defer release()
 
-	inserter, err := transform.NewCleanupInserter(engine, acquirePattern, releaseMethod, style)
+	inserter, err := transform.NewCleanupInserter(engine.Engine, acquirePattern, releaseMethod, style)
 	if err != nil {
 		return errorResult("Invalid parameters: %v", err), nil
 	}
+	inserter.InFile = engine.has
 
 	var result *transform.Result
 	if preview {
@@ -874,12 +883,12 @@ func (s *Server) handleRunPatterns(ctx context.Context, req mcpsdk.CallToolReque
 		if err != nil {
 			return errorResult("Loading %s: %v", gp, err), nil
 		}
-		results := gcl.Run(loaded, engine)
+		results := gcl.Run(loaded, engine.Engine)
 		for _, r := range results {
 			if ruleName != "" && r.RuleName != ruleName {
 				continue
 			}
-			for _, f := range r.Findings {
+			for _, f := range engine.findings(r.Findings) {
 				allFindings = append(allFindings, map[string]any{
 					"rule":     r.RuleName,
 					"gcl_file": gp,
@@ -1033,12 +1042,12 @@ func (s *Server) handleFindTaintFlow(ctx context.Context, req mcpsdk.CallToolReq
 		}},
 	}
 
-	tracker := taint.NewTracker(engine, ipc, config)
+	tracker := taint.NewTracker(engine.Engine, ipc, config)
 	flows := tracker.Analyze()
 
 	var results []map[string]any
 	for _, flow := range flows {
-		if flow.Sanitized {
+		if flow.Sanitized || !engine.has(flow.Sink.File) {
 			continue
 		}
 		result := map[string]any{
@@ -1107,10 +1116,13 @@ func (s *Server) handleFindCallSites(ctx context.Context, req mcpsdk.CallToolReq
 		return errorResult("Failed to build call graph: %v", err), nil
 	}
 
-	matches := patterns.FindCallSitesByPattern(engine, ipc, pat)
+	matches := patterns.FindCallSitesByPattern(engine.Engine, ipc, pat)
 
 	var hits []map[string]any
 	for _, m := range matches {
+		if !engine.has(m.File) {
+			continue
+		}
 		hits = append(hits, map[string]any{
 			"loc": fmt.Sprintf("%s:%d", m.File, m.Line),
 		})
@@ -1260,7 +1272,7 @@ func (s *Server) handleCheckInterface(ctx context.Context, req mcpsdk.CallToolRe
 	}
 	defer release()
 
-	result := templates.CheckInterfaceSatisfaction(engine, typeName, ifaceName)
+	result := templates.CheckInterfaceSatisfaction(engine.Engine, typeName, ifaceName)
 	return jsonResult(result), nil
 }
 
@@ -1339,7 +1351,7 @@ func (s *Server) handleCheckPairedCalls(ctx context.Context, req mcpsdk.CallTool
 	if prog.active() {
 		prog.send(2, 3, "Checking paired calls across method sets...")
 	}
-	findings := templates.RunWholeProgram(engine, tmpl)
+	findings := engine.findings(templates.RunWholeProgram(engine.Engine, tmpl))
 	if prog.active() {
 		prog.send(3, 3, "Done")
 	}
@@ -1368,7 +1380,7 @@ func (s *Server) handleFindStaleCapture(ctx context.Context, req mcpsdk.CallTool
 	if prog.active() {
 		prog.send(2, 3, "Checking captured fields for re-reads...")
 	}
-	findings := templates.RunWholeProgram(engine, tmpl)
+	findings := engine.findings(templates.RunWholeProgram(engine.Engine, tmpl))
 	if prog.active() {
 		prog.send(3, 3, "Done")
 	}

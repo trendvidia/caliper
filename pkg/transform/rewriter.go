@@ -42,6 +42,9 @@ type Result struct {
 
 // Rewriter applies pattern-based transformations.
 type Rewriter struct {
+	// InFile, if set, limits the changes to the files it reports true for.
+	InFile func(file string) bool
+
 	match   *patterns.Pattern
 	replace *patterns.Pattern
 	engine  *analysis.Engine
@@ -80,7 +83,10 @@ func (rw *Rewriter) run(preview bool) (*Result, error) {
 
 	for _, pkg := range rw.engine.Packages() {
 		for _, file := range pkg.Syntax {
-			filename := rw.engine.Fset().Position(file.Pos()).Filename
+			filename := rw.engine.LocationOf(file.Pos()).File
+			if rw.InFile != nil && !rw.InFile(filename) {
+				continue
+			}
 			changes := rw.transformFile(file, pkg.TypesInfo, filename, !preview)
 
 			if len(changes) > 0 {
@@ -426,8 +432,10 @@ type MigrationRule struct {
 type APIMigration struct {
 	Rules         []MigrationRule
 	UpdateImports bool
-	engine        *analysis.Engine
-	lastChanges   []Change // populated by run() for fixImports
+	// InFile, if set, limits the changes to the files it reports true for.
+	InFile      func(file string) bool
+	engine      *analysis.Engine
+	lastChanges []Change // populated by run() for fixImports
 }
 
 // NewAPIMigration creates an API migration from a set of rules.
@@ -457,6 +465,7 @@ func (am *APIMigration) run(preview bool) (*Result, error) {
 		if err != nil {
 			return nil, fmt.Errorf("rule %q → %q: %w", rule.Old, rule.New, err)
 		}
+		rw.InFile = am.InFile
 
 		var result *Result
 		if preview {
@@ -525,7 +534,9 @@ type CleanupInserter struct {
 	AcquirePattern string
 	ReleaseMethod  string
 	Style          string // "defer" or "explicit"
-	engine         *analysis.Engine
+	// InFile, if set, limits the changes to the files it reports true for.
+	InFile func(file string) bool
+	engine *analysis.Engine
 }
 
 // NewCleanupInserter creates a cleanup inserter.
@@ -567,6 +578,9 @@ func (ci *CleanupInserter) run(preview bool) (*Result, error) {
 
 	// For each leak, find the acquisition site and generate a cleanup insertion.
 	for _, leak := range leaks {
+		if ci.InFile != nil && !ci.InFile(leak.Location.File) {
+			continue
+		}
 		resourceVar := extractResourceVar(leak.Suggestion, ci.ReleaseMethod)
 		if resourceVar == "" {
 			continue
