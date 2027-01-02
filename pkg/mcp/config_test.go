@@ -257,3 +257,30 @@ func TestMCP_ProjectConfig_Patterns(t *testing.T) {
 	writeConfig(t, dir, "")
 	check("server's list", dir, "server")
 }
+
+// TestMCP_ProjectConfig_Preview: a config can't make a transform write, and
+// the answer says so to whoever set it (#70).
+func TestMCP_ProjectConfig_Preview(t *testing.T) {
+	srv := newTestServer(t, "test")
+	dir := setupMCPProject(t, map[string]string{"code.go": configTestSource})
+	call := func() map[string]any {
+		t.Helper()
+		result, err := srv.handleApplyTransform(context.Background(), makeRequest(map[string]any{
+			"path": dir, "match": "$x.Close()", "replace": "$x.Sync()",
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resultJSON(t, result)
+	}
+	if w, ok := call()["config_warnings"]; ok {
+		t.Errorf("no config: warnings %v", w)
+	}
+	writeConfig(t, dir, `defaults { preview = false }`)
+	if got := call(); got["preview"] != true || got["config_warnings"] == nil {
+		t.Errorf("preview %v, warnings %v", got["preview"], got["config_warnings"])
+	}
+	if text, err := os.ReadFile(filepath.Join(dir, "code.go")); err != nil || string(text) != configTestSource {
+		t.Errorf("the file was written: %v\n%s", err, text)
+	}
+}

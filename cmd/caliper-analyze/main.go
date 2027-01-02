@@ -129,6 +129,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("load .caliper.pxf: %w", err)
 	}
+	for _, w := range cfg.Warnings() {
+		_, _ = fmt.Fprintf(stderr, "caliper-analyze: %s\n", w)
+	}
 	rules, err := resolveRules(*rulesFlag)
 	if err != nil {
 		return err

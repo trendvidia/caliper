@@ -20,6 +20,8 @@ import (
 type Config struct {
 	pb  *pb.Config
 	dir string // of the file it was read from, "" if there was none
+
+	warnings []string
 }
 
 // Load reads .caliper.pxf from the given directory or any parent
@@ -37,10 +39,16 @@ func Load(dir string) (*Config, error) {
 
 	var msg pb.Config
 	// UnmarshalFull, because Unmarshal does not apply (pxf.default)
-	if _, err := pxf.UnmarshalFull(data, &msg); err != nil {
+	set, err := pxf.UnmarshalFull(data, &msg)
+	if err != nil {
 		return nil, err
 	}
-	return &Config{pb: &msg, dir: filepath.Dir(path)}, nil
+	cfg := &Config{pb: &msg, dir: filepath.Dir(path)}
+	if set.IsSet("defaults.preview") {
+		cfg.warnings = append(cfg.warnings, path+": defaults.preview has no effect. "+
+			"A transform writes only when the call says \"preview\": false. Delete the line.")
+	}
+	return cfg, nil
 }
 
 // findConfigFile walks up from dir looking for .caliper.pxf.
@@ -202,6 +210,14 @@ func (c *Config) Dir() string {
 		return ""
 	}
 	return c.dir
+}
+
+// Warnings returns what in the config file is accepted but does nothing.
+func (c *Config) Warnings() []string {
+	if c == nil {
+		return nil
+	}
+	return c.warnings
 }
 
 // HasPatterns reports whether the config lists .gcl pattern files.
