@@ -37,6 +37,9 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Fixed
 
+- **`find_unlocked_field` knows the lock of a `sync.Cond`** (#108), as in
+  `c.cond.L.Lock()`. It also names the same write each time: with the field
+  written in more than one file, that changed from run to run.
 - **`find_nil_deref` finds a use directly after the call** (#105), as in
   `resp, err := http.Get(u); defer resp.Body.Close()`, and an error that a later
   call overwrote before it was checked. It no longer reports a value whose error

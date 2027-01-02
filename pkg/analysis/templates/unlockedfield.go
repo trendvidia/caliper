@@ -81,7 +81,8 @@ type fieldUses struct {
 	info    *types.Info
 	helpers *unlockHelpers
 	// mutexes holds, for each field of a struct with a mutex, the names of
-	// the struct's mutexes; "" is an embedded one, locked as s.Lock()
+	// the struct's mutexes; "" is an embedded one, locked as s.Lock(), and
+	// ".cond.L" the one of a sync.Cond
 	mutexes map[*types.Var][]string
 	owner   map[*types.Var]string
 
@@ -120,18 +121,24 @@ func newFieldUses(engine *analysis.Engine, funcs []*analysis.FuncContext) *field
 		}
 		var mutexes []string
 		for f := range st.Fields() {
-			if isSyncMutex(f.Type()) {
-				mutexes = append(mutexes, "."+f.Name())
-				if f.Embedded() {
-					mutexes = append(mutexes, "")
-				}
+			lock := "" // what of the field is locked
+			switch {
+			case isSync(f.Type(), "Mutex", "RWMutex"):
+			case isSync(f.Type(), "Cond"):
+				lock = ".L"
+			default:
+				continue
+			}
+			mutexes = append(mutexes, "."+f.Name()+lock)
+			if f.Embedded() {
+				mutexes = append(mutexes, lock)
 			}
 		}
 		if len(mutexes) == 0 {
 			continue
 		}
 		for f := range st.Fields() {
-			if !isSyncMutex(f.Type()) {
+			if !isSync(f.Type(), "Mutex", "RWMutex", "Cond") {
 				u.mutexes[f] = mutexes
 				u.owner[f] = name
 			}
@@ -140,7 +147,9 @@ func newFieldUses(engine *analysis.Engine, funcs []*analysis.FuncContext) *field
 	return u
 }
 
-func isSyncMutex(t types.Type) bool {
+// isSync reports whether t is one of the named types of package sync, or a
+// pointer to one.
+func isSync(t types.Type, names ...string) bool {
 	if p, ok := t.(*types.Pointer); ok {
 		t = p.Elem()
 	}
@@ -148,7 +157,7 @@ func isSyncMutex(t types.Type) bool {
 	if !ok || n.Obj().Pkg() == nil || n.Obj().Pkg().Path() != "sync" {
 		return false
 	}
-	return n.Obj().Name() == "Mutex" || n.Obj().Name() == "RWMutex"
+	return slices.Contains(names, n.Obj().Name())
 }
 
 // collect fills uses. Which functions run under their caller's lock depends
@@ -563,6 +572,16 @@ func freshVars(info *types.Info, body *ast.BlockStmt) map[types.Object]bool {
 	return fresh
 }
 
+// before orders positions by file name first. The files of a package are parsed
+// at the same time, so which has the lower token.Pos changes from run to run.
+func (u *fieldUses) before(a, b token.Pos) bool {
+	x, y := u.engine.Fset().Position(a), u.engine.Fset().Position(b)
+	if x.Filename != y.Filename {
+		return x.Filename < y.Filename
+	}
+	return a < b
+}
+
 func (u *fieldUses) report(found map[*ast.FuncDecl][]Finding) {
 	for field, uses := range u.uses {
 		var write, read *fieldUse
@@ -574,12 +593,12 @@ func (u *fieldUses) report(found map[*ast.FuncDecl][]Finding) {
 			case use.write && !use.locked:
 				bareWrite = true
 			case use.write:
-				if write == nil || use.pos < write.pos {
+				if write == nil || u.before(use.pos, write.pos) {
 					write = use
 				}
 			case !use.locked && use.fn.Name.IsExported():
 				reads++
-				if read == nil || use.pos < read.pos {
+				if read == nil || u.before(use.pos, read.pos) {
 					read = use
 				}
 			}

@@ -785,8 +785,16 @@ was a race. The rest were mostly used by one goroutine only, or read when
 nothing could write, which the code does not show. So this is not one of the
 default rules: it runs when you ask for it.
 
+WHAT IT REPORTS WRONGLY, among others:
+  - A read in a callback that runs while its caller holds the lock, as in
+    store.ReadWrite(func(tx) { tx.Read() })
+  - A read of a value that an atomic has published: it is set under the lock
+    once, then done is stored, and the read comes after done was loaded
+  - A field that is set once, before other goroutines use the struct
+
 WHAT IT CATCHES:
-  - func (c *C) Get() int { return c.n }, when Set writes c.n under c.mu
+  - func (c *C) Get() int { return c.n }, when Set writes c.n under c.mu, or
+    under c.cond.L of a sync.Cond
   - A read after the unlock, or on a path that did not take the lock
 Each field is reported once, at its first unlocked read in an exported
 function, with the number of others.
