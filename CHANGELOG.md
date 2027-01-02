@@ -14,6 +14,10 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Removed
 
+- **The `severity` parameter of `find_resource_leak`** (#110). It never did what
+  it said: a resource is reported when its release is missing on any path. A
+  call that still passes it works as before. In the library, `NewResourceLeak`
+  has no `allPaths` argument and `ResourceLeak` no `Severity` field any more.
 - **The `explicit` style of `add_missing_cleanup`** (#99). It closed the
   resource directly after it was opened, before it was used. Asking for it is
   an error. In the library, `CleanupInserter` has no `Style` field any more.
@@ -33,12 +37,20 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Fixed
 
+- **`find_nil_deref` finds a use directly after the call** (#105), as in
+  `resp, err := http.Get(u); defer resp.Body.Close()`, and an error that a later
+  call overwrote before it was checked. It no longer reports a value whose error
+  goes to a helper such as `fatal(err)`, a type switch, `v, ok := x.(T)`, or
+  `v, _ := f()`, which `find_error_swallow` reports.
+- **`find_context_misuse` no longer reports a comparison** with
+  `context.Background()` (#106). It finds a call wherever it is, such as in a
+  type assertion, and each one in a function.
 - **`find_resource_leak` no longer reports correct code** (#103). It reported
   the return after a failed `os.Open`, a resource that is returned, stored or
   passed on, and a `Close` in a condition. `add_missing_cleanup` uses this
   check, and **added a second `defer f.Close()`** to code that had one. New is
   the body of an `*http.Response`. A `release_method` that nothing has is an
-  error. `severity: any_path` reported the paths that do release.
+  error.
 - **`find_sql_injection` finds the query wherever it is** (#104): after a
   context, as in pgx, in a `return`, and in `db.QueryRow(...).Scan(...)`. It no
   longer reports joined constants, and numbers.

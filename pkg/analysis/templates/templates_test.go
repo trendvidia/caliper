@@ -107,7 +107,7 @@ func leaky() {
 }
 `
 	engine := setupProject(t, src)
-	tmpl, err := NewResourceLeak("$f, $_ := os.Open($path)", "Close", true)
+	tmpl, err := NewResourceLeak("$f, $_ := os.Open($path)", "Close")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func safe() {
 }
 `
 	engine := setupProject(t, src)
-	tmpl, err := NewResourceLeak("$f, $_ := os.Open($path)", "Close", true)
+	tmpl, err := NewResourceLeak("$f, $_ := os.Open($path)", "Close")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func partialClose(flag bool) {
 }
 `
 	engine := setupProject(t, src)
-	tmpl, err := NewResourceLeak("$f, $_ := os.Open($path)", "Close", true)
+	tmpl, err := NewResourceLeak("$f, $_ := os.Open($path)", "Close")
 	if err != nil {
 		t.Fatal(err)
 	}

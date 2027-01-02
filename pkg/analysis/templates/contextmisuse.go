@@ -6,8 +6,6 @@ package templates
 import (
 	"go/ast"
 	"strings"
-
-	"github.com/trendvidia/caliper/pkg/analysis/cfg"
 )
 
 // ContextMisuse detects misuse of context.Context:
@@ -39,13 +37,20 @@ func (cm *ContextMisuse) Analyze(ctx *TemplateContext) []Finding {
 	hasCtxParam := hasContextParam(fn)
 
 	var findings []Finding
-
-	sourceNodes(ctx.CFG, func(_ *cfg.Block, node ast.Node) {
-		if f := cm.checkNode(ctx, node, hasCtxParam); f != nil {
-			findings = append(findings, *f)
+	var stack []ast.Node
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
 		}
+		if call, ok := n.(*ast.CallExpr); ok {
+			if f := cm.checkCall(ctx, call, stack, hasCtxParam); f != nil {
+				findings = append(findings, *f)
+			}
+		}
+		stack = append(stack, n)
+		return true
 	})
-
 	return findings
 }
 
@@ -65,28 +70,27 @@ func hasContextParam(fn *ast.FuncDecl) bool {
 	return false
 }
 
-func (cm *ContextMisuse) checkNode(ctx *TemplateContext, node ast.Node, hasCtxParam bool) *Finding {
-	// We are looking for calls to context.Background() and context.TODO().
-	var call *ast.CallExpr
-
-	switch n := node.(type) {
-	case *ast.ExprStmt:
-		c, ok := n.X.(*ast.CallExpr)
-		if !ok {
+// checkCall checks one call, with the nodes around it.
+func (cm *ContextMisuse) checkCall(ctx *TemplateContext, call *ast.CallExpr, parents []ast.Node, hasCtxParam bool) *Finding {
+	fn := calledFunc(ctx.Func.Info, call)
+	if fn == nil || fn.Pkg() == nil || fn.Pkg().Path() != "context" {
+		return nil
+	}
+	deferred := false
+	for _, p := range parents {
+		if _, ok := p.(*ast.DeferStmt); ok {
+			deferred = true
+		}
+	}
+	// ctx != context.Background() passes nothing on.
+	if len(parents) > 0 {
+		if _, ok := parents[len(parents)-1].(*ast.BinaryExpr); ok {
 			return nil
 		}
-		call = c
-	case *ast.AssignStmt:
-		// Check all RHS expressions for context calls.
-		for _, rhs := range n.Rhs {
-			if f := cm.checkCallExpr(ctx, rhs, hasCtxParam); f != nil {
-				return f
-			}
-		}
-		return nil
-	case *ast.CallExpr:
-		call = n
-	case *ast.DeferStmt:
+	}
+
+	switch fn.Name() {
+	case "Background":
 		// A deferred cleanup runs when the function returns — including
 		// because ctx was cancelled or timed out — so passing ctx to it
 		// skips the cleanup exactly when it is needed most (pgx's
@@ -95,50 +99,8 @@ func (cm *ContextMisuse) checkNode(ctx *TemplateContext, node ast.Node, hasCtxPa
 		// WithTimeout off it, inside a defer is the correct idiom, not
 		// a misuse, whether the call is deferred directly or inside a
 		// deferred closure (#10). context.TODO() is still a placeholder
-		// wherever it sits, so the walk keeps reporting that.
-		return cm.checkNested(ctx, n, false)
-	default:
-		// Walk composite expressions — e.g., context.WithCancel(context.Background())
-		return cm.checkNested(ctx, node, hasCtxParam)
-	}
-
-	if call == nil {
-		return nil
-	}
-
-	return cm.checkCallExpr(ctx, call, hasCtxParam)
-}
-
-func (cm *ContextMisuse) checkCallExpr(ctx *TemplateContext, expr ast.Expr, hasCtxParam bool) *Finding {
-	call, ok := expr.(*ast.CallExpr)
-	if !ok {
-		return nil
-	}
-
-	// Check nested arguments first — e.g., context.WithCancel(context.Background()).
-	for _, arg := range call.Args {
-		if f := cm.checkCallExpr(ctx, arg, hasCtxParam); f != nil {
-			return f
-		}
-	}
-
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return nil
-	}
-
-	ident, ok := sel.X.(*ast.Ident)
-	if !ok {
-		return nil
-	}
-
-	if ident.Name != "context" {
-		return nil
-	}
-
-	switch sel.Sel.Name {
-	case "Background":
-		if !hasCtxParam {
+		// wherever it sits.
+		if !hasCtxParam || deferred {
 			return nil
 		}
 		return &Finding{
@@ -165,24 +127,4 @@ func (cm *ContextMisuse) checkCallExpr(ctx *TemplateContext, expr ast.Expr, hasC
 	}
 
 	return nil
-}
-
-// checkNested walks an arbitrary node looking for context.Background()
-// or context.TODO() calls nested inside other expressions.
-func (cm *ContextMisuse) checkNested(ctx *TemplateContext, node ast.Node, hasCtxParam bool) *Finding {
-	var found *Finding
-	ast.Inspect(node, func(n ast.Node) bool {
-		if found != nil {
-			return false
-		}
-		if call, ok := n.(*ast.CallExpr); ok {
-			f := cm.checkCallExpr(ctx, call, hasCtxParam)
-			if f != nil {
-				found = f
-				return false
-			}
-		}
-		return true
-	})
-	return found
 }

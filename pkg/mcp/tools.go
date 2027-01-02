@@ -195,11 +195,6 @@ Examples:
 				"type":        "string",
 				"description": "Directory, with everything below it, or one .go file to analyze. Defaults to current working directory.",
 			},
-			"severity": map[string]any{
-				"type":        "string",
-				"enum":        []string{"any_path", "all_paths"},
-				"description": "Has no effect: a resource is reported when the release is missing on any path, with either value.",
-			},
 		},
 		Required: []string{"acquire_pattern"},
 	},
@@ -307,9 +302,20 @@ Checks that pointers returned from functions that may return nil (indicated
 by an accompanying error or ok boolean) are checked before being dereferenced.
 
 WHAT IT CATCHES:
-  - Using a pointer from a (value, error) return without checking error first
+  - Using a pointer from a (value, error) return without checking error first,
+    also in the next line: resp, err := http.Get(u); defer resp.Body.Close()
   - Using a value from a (value, ok) map/typeassert without checking ok
-  - Dereferencing a pointer that was checked for nil on one path but not another
+  - Checking an error only after a later call has overwritten it
+
+WHAT COUNTS AS CHECKED:
+  - Any use of the error or bool: a condition, or a function that gets it, such
+    as fatal(err) or require.NoError(t, err)
+  - A comparison of the value with nil, v.(T) with a second result, or a type
+    switch on it
+
+WHAT IT DOES NOT CATCH:
+  - v, _ := f(): the check is left out on purpose. Use find_error_swallow.
+  - A use inside a function literal, or a call with three or more results
 
 USE THIS TOOL WHEN: reviewing code that handles pointers, map lookups,
 or type assertions.

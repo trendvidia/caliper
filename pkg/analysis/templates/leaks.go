@@ -20,16 +20,12 @@ import (
 type ResourceLeak struct {
 	AcquirePattern *patterns.Pattern
 	ReleaseMethod  string // e.g., "Close", "Unlock"
-	// Severity has no effect: a path without release is reported with either
-	// value. AnyPath used to report the paths that do release.
-	Severity cfg.Quantifier
-
-	bodies bodies
+	bodies         bodies
 	// what Analyze saw, for Err
 	matched, releasable atomic.Int64
 }
 
-func NewResourceLeak(acquirePattern string, releaseMethod string, allPaths bool) (*ResourceLeak, error) {
+func NewResourceLeak(acquirePattern string, releaseMethod string) (*ResourceLeak, error) {
 	p, err := patterns.Compile(acquirePattern)
 	if err != nil {
 		return nil, fmt.Errorf("compiling acquire pattern: %w", err)
@@ -37,14 +33,9 @@ func NewResourceLeak(acquirePattern string, releaseMethod string, allPaths bool)
 	if releaseMethod == "" {
 		releaseMethod = "Close"
 	}
-	q := cfg.AllPaths
-	if !allPaths {
-		q = cfg.AnyPath
-	}
 	return &ResourceLeak{
 		AcquirePattern: p,
 		ReleaseMethod:  releaseMethod,
-		Severity:       q,
 	}, nil
 }
 
