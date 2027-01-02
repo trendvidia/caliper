@@ -7,6 +7,13 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Fixed
 
+- **`find_goroutine_leak` asks whether the loop can end** (#54). A loop
+  that ends with `return`, `break`, `goto`, `panic` or `os.Exit` is no
+  longer reported. An endless loop is reported even when it receives from a
+  channel or holds a `range`, which used to hide it, and so is
+  `for i := 0; ; i++`. A loop around a ticker that is meant to run for the
+  life of the program is therefore a new finding: suppress it with
+  `//caliper:ignore goroutine_leak`.
 - **`find_race_condition` says what it covers** (#52). Its description
   claimed races it never looked for, such as a struct field locked in one
   method and not in another. It now lists what it catches and what it does
@@ -18,6 +25,12 @@ All notable user-visible changes to caliper. Format roughly follows
   wrong type in the message. Expect findings that were missed before. A
   race on `_`, or on a local that only shares a field's name, is no longer
   reported.
+- **`find_lock_violation` follows an unlock into a helper** (#55). A
+  `Lock()` is no longer reported when a function of the same package,
+  called after it, releases that mutex on every path: a package-level
+  mutex, or one passed as the receiver or an argument. The description no
+  longer claims double locks, which were never looked for, and says that
+  a mutex in a struct field (`c.mu.Lock()`) is not checked.
 
 ### Changed
 

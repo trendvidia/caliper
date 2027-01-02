@@ -7,13 +7,15 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"go/types"
+	"strings"
 
 	"github.com/trendvidia/caliper/pkg/analysis/cfg"
 )
 
-// GoroutineLeak detects goroutines that may never terminate because
-// they lack a termination mechanism such as a context cancellation,
-// channel read, or for-range over a channel.
+// GoroutineLeak detects goroutines started with go func() that hold an
+// endless loop nothing can leave. What leaves a loop is listed at
+// [leavesLoop].
 type GoroutineLeak struct{}
 
 func (gl *GoroutineLeak) Name() string { return "goroutine_leak" }
@@ -50,27 +52,9 @@ func (gl *GoroutineLeak) checkNode(ctx *TemplateContext, node ast.Node) []Findin
 			return true
 		}
 
-		// Only flag goroutines that contain an infinite loop without a
-		// termination mechanism. One-shot goroutines that do finite work
-		// and return naturally are not leaks.
-		if !hasInfiniteLoop(funcLit.Body) {
-			return true
-		}
-
-		// Check if the goroutine body has a termination mechanism.
-		if hasTerminationMechanism(funcLit.Body) {
-			return true
-		}
-
-		// Build a CFG for the goroutine body to check for deeper patterns.
-		syntheticDecl := &ast.FuncDecl{
-			Name: ast.NewIdent("_goroutine"),
-			Type: funcLit.Type,
-			Body: funcLit.Body,
-		}
-		goroutineCFG := cfg.Build(ctx.Fset, syntheticDecl, ctx.Func.Info)
-
-		if hasTerminationInCFG(goroutineCFG) {
+		// A goroutine that does finite work and returns is not a leak; only
+		// an endless loop with no way out is.
+		if !hasInescapableLoop(funcLit.Body, ctx.Func.Info) {
 			return true
 		}
 
@@ -78,18 +62,18 @@ func (gl *GoroutineLeak) checkNode(ctx *TemplateContext, node ast.Node) []Findin
 		// and report if the caller's context might not be cancellable.
 		contextWarning := ""
 		if receivesContext(funcLit) {
-			contextWarning = "; goroutine receives context.Context but body does not use ctx.Done()"
+			contextWarning = "; it receives a context.Context, but does not return when that is done"
 		}
 
 		findings = append(findings, Finding{
 			Kind:     "goroutine_leak",
 			Severity: "warning",
 			Message: fmt.Sprintf(
-				"goroutine may never terminate: infinite loop without channel receive, context.Done(), or range-over-channel%s",
+				"goroutine never terminates: endless loop that no return, break or goto leaves%s",
 				contextWarning,
 			),
 			Location:   ctx.Engine.LocationOf(goStmt.Pos()),
-			Suggestion: "Add a termination mechanism: select on ctx.Done(), read from a done/quit channel, or use a for-range over a channel",
+			Suggestion: "Return from the loop on a signal: a case <-ctx.Done() or a done channel that returns, or a for-range over a channel its sender closes",
 		})
 
 		return true
@@ -98,184 +82,143 @@ func (gl *GoroutineLeak) checkNode(ctx *TemplateContext, node ast.Node) []Findin
 	return findings
 }
 
-// hasInfiniteLoop checks if a function body contains an infinite loop:
-// `for { }`, `for true { }`, or `for ;; { }`. These are the patterns that
-// indicate a goroutine is intended to run indefinitely and thus needs an
-// explicit termination mechanism.
-func hasInfiniteLoop(body *ast.BlockStmt) bool {
+// hasInescapableLoop reports whether body holds an endless loop that nothing
+// in it can leave. A function literal called where it stands is part of the
+// body; any other literal runs elsewhere, if at all.
+func hasInescapableLoop(body *ast.BlockStmt, info *types.Info) bool {
+	calledHere := make(map[*ast.FuncLit]bool)
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
 		if found {
 			return false
 		}
-		forStmt, ok := n.(*ast.ForStmt)
-		if !ok {
-			return true
-		}
-		// `for { }` — no init, condition, or post.
-		if forStmt.Init == nil && forStmt.Cond == nil && forStmt.Post == nil {
-			found = true
-			return false
-		}
-		// `for true { }` — condition is the literal `true`.
-		if forStmt.Cond != nil && forStmt.Init == nil && forStmt.Post == nil {
-			if ident, ok := forStmt.Cond.(*ast.Ident); ok && ident.Name == "true" {
+		switch n := n.(type) {
+		case *ast.GoStmt:
+			return false // its own goroutine, checked on its own
+		case *ast.CallExpr:
+			if lit, ok := ast.Unparen(n.Fun).(*ast.FuncLit); ok {
+				calledHere[lit] = true
+			}
+		case *ast.FuncLit:
+			return calledHere[n]
+		case *ast.ForStmt:
+			if isEndless(n) && !leavesLoop(body, n, info) {
 				found = true
-				return false
 			}
 		}
-		return true
+		return !found
 	})
 	return found
 }
 
-// hasTerminationMechanism walks the function body AST and checks for
-// patterns that indicate the goroutine can terminate:
-//   - <-ctx.Done() or <-someChan
-//   - select with a ctx.Done() case
-//   - for-range over a channel
-func hasTerminationMechanism(body *ast.BlockStmt) bool {
-	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		if found {
+// isEndless reports whether a for statement has no condition to end it:
+// `for {`, `for ;; i++ {` or `for true {`.
+func isEndless(loop *ast.ForStmt) bool {
+	if loop.Cond == nil {
+		return true
+	}
+	ident, ok := loop.Cond.(*ast.Ident)
+	return ok && ident.Name == "true"
+}
+
+// leavesLoop reports whether something in loop can leave it: a return, a
+// break, goto or labeled continue whose target is outside it, or a call that
+// does not come back. Nested function literals don't count, since leaving
+// one of those leaves only the literal. outer is a block around the loop,
+// searched for the labels of the statements that enclose it.
+func leavesLoop(outer *ast.BlockStmt, loop *ast.ForStmt, info *types.Info) bool {
+	// labels declared inside the loop: a jump to one of them stays in it
+	inside := make(map[string]bool)
+	ast.Inspect(loop.Body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
 			return false
 		}
-		switch node := n.(type) {
-		case *ast.UnaryExpr:
-			// <-ch channel receive
-			if node.Op == token.ARROW {
-				found = true
-				return false
-			}
-		case *ast.SelectStmt:
-			// select with ctx.Done() case
-			if selectHasContextDone(node) {
-				found = true
-				return false
-			}
-		case *ast.RangeStmt:
-			// for-range over a channel
-			if isChannelRange(node) {
-				found = true
-				return false
-			}
-		case *ast.CommClause:
-			// case <-ctx.Done(): or case <-ch:
-			if node.Comm != nil {
-				if isContextDoneRecv(node.Comm) || isChanRecv(node.Comm) {
-					found = true
-					return false
-				}
-			}
+		if l, ok := n.(*ast.LabeledStmt); ok {
+			inside[l.Label.Name] = true
 		}
 		return true
 	})
-	return found
-}
+	own := labelOf(outer, loop)
 
-// hasTerminationInCFG checks the goroutine's CFG blocks for termination patterns.
-func hasTerminationInCFG(g *cfg.Graph) bool {
-	for _, block := range g.Blocks {
-		for _, node := range block.Nodes {
-			terminated := false
-			ast.Inspect(node, func(n ast.Node) bool {
-				if terminated {
+	leaves := false
+	// nested is how many statements between n and the loop take an
+	// unlabeled break for themselves
+	var visit func(n ast.Node, nested int)
+	visit = func(root ast.Node, nested int) {
+		ast.Inspect(root, func(n ast.Node) bool {
+			if leaves || n == nil {
+				return false
+			}
+			switch n := n.(type) {
+			case *ast.FuncLit:
+				return false
+			case *ast.GoStmt, *ast.DeferStmt:
+				return false // neither call runs as part of the loop
+			case *ast.ReturnStmt:
+				leaves = true
+			case *ast.BranchStmt:
+				switch {
+				case n.Label == nil:
+					leaves = n.Tok == token.BREAK && nested == 0
+				case n.Label.Name == own:
+					// continue stays; goto starts the loop again
+					leaves = n.Tok == token.BREAK
+				default:
+					leaves = !inside[n.Label.Name]
+				}
+			case *ast.CallExpr:
+				leaves = neverReturns(n, info)
+			case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+				if n != root {
+					visit(n, nested+1)
 					return false
 				}
-				switch expr := n.(type) {
-				case *ast.UnaryExpr:
-					if expr.Op == token.ARROW {
-						terminated = true
-						return false
-					}
-				case *ast.RangeStmt:
-					if isChannelRange(expr) {
-						terminated = true
-						return false
-					}
-				}
-				return true
-			})
-			if terminated {
-				return true
 			}
-		}
+			return !leaves
+		})
 	}
-	return false
+	visit(loop.Body, 0)
+	return leaves
 }
 
-// selectHasContextDone checks if a select statement has a case <-ctx.Done().
-func selectHasContextDone(sel *ast.SelectStmt) bool {
-	for _, clause := range sel.Body.List {
-		cc, ok := clause.(*ast.CommClause)
-		if !ok || cc.Comm == nil {
-			continue
+// labelOf returns the label on loop, or "".
+func labelOf(outer *ast.BlockStmt, loop *ast.ForStmt) string {
+	label := ""
+	ast.Inspect(outer, func(n ast.Node) bool {
+		if l, ok := n.(*ast.LabeledStmt); ok && l.Stmt == loop {
+			label = l.Label.Name
 		}
-		if isContextDoneRecv(cc.Comm) {
+		return label == ""
+	})
+	return label
+}
+
+// neverReturns reports whether a call ends the goroutine or the process:
+// panic, os.Exit, runtime.Goexit, or a method or function named as the
+// loggers and testing name theirs (Fatal, Fatalf, Panicln, FailNow).
+func neverReturns(call *ast.CallExpr, info *types.Info) bool {
+	switch fun := ast.Unparen(call.Fun).(type) {
+	case *ast.Ident:
+		if fun.Name != "panic" {
+			return false
+		}
+		if info == nil {
 			return true
 		}
-	}
-	return false
-}
-
-// isContextDoneRecv checks if a statement is of the form <-ctx.Done().
-func isContextDoneRecv(stmt ast.Stmt) bool {
-	switch s := stmt.(type) {
-	case *ast.ExprStmt:
-		return isContextDoneExpr(s.X)
-	case *ast.AssignStmt:
-		if len(s.Rhs) == 1 {
-			return isContextDoneExpr(s.Rhs[0])
+		_, builtin := info.Uses[fun].(*types.Builtin)
+		return builtin
+	case *ast.SelectorExpr:
+		switch name := fun.Sel.Name; name {
+		case "Exit", "Goexit":
+			pkg, ok := fun.X.(*ast.Ident)
+			return ok && (pkg.Name == "os" || pkg.Name == "runtime" || pkg.Name == "syscall")
+		case "FailNow":
+			return true
+		default:
+			return strings.HasPrefix(name, "Fatal") || name == "Panic" || name == "Panicf" || name == "Panicln"
 		}
 	}
 	return false
-}
-
-// isContextDoneExpr checks if an expression is <-ctx.Done() or <-something.Done().
-func isContextDoneExpr(expr ast.Expr) bool {
-	unary, ok := expr.(*ast.UnaryExpr)
-	if !ok || unary.Op != token.ARROW {
-		return false
-	}
-
-	call, ok := unary.X.(*ast.CallExpr)
-	if !ok {
-		return false
-	}
-
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return false
-	}
-
-	return sel.Sel.Name == "Done"
-}
-
-// isChanRecv checks if a statement is a channel receive.
-func isChanRecv(stmt ast.Stmt) bool {
-	switch s := stmt.(type) {
-	case *ast.ExprStmt:
-		if unary, ok := s.X.(*ast.UnaryExpr); ok {
-			return unary.Op == token.ARROW
-		}
-	case *ast.AssignStmt:
-		if len(s.Rhs) == 1 {
-			if unary, ok := s.Rhs[0].(*ast.UnaryExpr); ok {
-				return unary.Op == token.ARROW
-			}
-		}
-	}
-	return false
-}
-
-// isChannelRange checks if a range statement iterates over a channel.
-// Since we may not have type info for the goroutine's synthetic scope,
-// we use a heuristic: the range has no Key/Value (channel range syntax)
-// or only a Key (the received value).
-func isChannelRange(r *ast.RangeStmt) bool {
-	// In Go, `for v := range ch` has Key set but Value is nil for channels.
-	// `for range ch` has both nil. Either pattern suggests a channel range.
-	return r.Value == nil
 }
 
 // receivesContext checks if a FuncLit has a context.Context parameter.

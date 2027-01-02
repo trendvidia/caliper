@@ -259,15 +259,24 @@ var findLockViolationTool = mcpsdk.Tool{
 	Name: "find_lock_violation",
 	Description: `Find lock/unlock discipline violations in concurrent code.
 
-Checks that every Lock() has a matching Unlock() on all paths, detects
-double-locks, and finds cases where a lock is held across a potentially
-blocking operation.
+Checks that a Lock() has a matching Unlock() on every path after it, and
+finds a lock held across an operation that may block. A function that the
+locker calls, or passes mu.Unlock to, may do the unlocking: the call is
+followed to functions declared in the same package.
 
 WHAT IT CATCHES:
-  - Lock() without Unlock() on error return paths
-  - Double Lock() (deadlock)
-  - Lock held across channel operations or I/O (potential deadlock)
-  - RLock/RUnlock mixed with Lock/Unlock on the same mutex
+  - mu.Lock() without mu.Unlock() on some path, such as an error return
+  - RLock() released by Unlock(), or Lock() by RUnlock()
+  - A channel send or a call such as Read, Write or Wait on a branch between
+    mu.Lock() and a later mu.Unlock()
+
+WHAT IT DOES NOT CATCH:
+  - Anything about a mutex reached through a field: c.mu.Lock(). Only a
+    mutex that is a variable, or embedded so that c.Lock() locks it, is seen
+  - Locking a mutex twice
+  - A blocking operation with no branch between it and the Lock()
+
+So zero findings does not mean the locking is right.
 
 USE THIS TOOL WHEN: reviewing concurrent code, investigating deadlocks,
 or auditing mutex usage.
@@ -638,15 +647,21 @@ var findGoroutineLeakTool = mcpsdk.Tool{
 	Name: "find_goroutine_leak",
 	Description: `Find goroutines that may never terminate, causing goroutine leaks.
 
-A goroutine leak occurs when a goroutine is started but has no way to
-terminate — no channel close, no context cancellation, no return path.
-Leaked goroutines consume memory and scheduling resources indefinitely.
+Reports a go func() that holds an endless loop nothing can leave. A return,
+a break, goto or continue that goes outside the loop, or a call that does not
+come back (panic, os.Exit, runtime.Goexit, a logger's Fatal) leaves it.
+Receiving from a channel does not: a loop around <-ticker.C runs for the
+life of the program, which may be what was meant.
 
 WHAT IT CATCHES:
-  - go func() with an infinite loop and no exit mechanism
-  - go func() waiting on a channel that is never closed
-  - go func() without select on context.Done()
-  - Goroutines started without any termination signal
+  - for { work() } with no way out
+  - for { <-ticker.C; work() } with no way out
+  - break inside a select or switch, which leaves only the select or switch
+
+WHAT IT DOES NOT CATCH:
+  - A goroutine started on a named function or method: go w.run()
+  - A goroutine blocked forever on a channel, a lock or a WaitGroup
+  - A loop whose way out is never taken, such as a done channel nobody closes
 
 USE THIS TOOL WHEN: reviewing concurrent code, investigating memory leaks,
 or auditing goroutine lifecycle management.
