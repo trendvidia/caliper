@@ -93,3 +93,17 @@ func TestMCP_TypeConstraints(t *testing.T) {
 		t.Errorf("name_constraints: no error but %s", got)
 	}
 }
+
+// TestMCP_Cleanup_Style: a deferred call is the only style, and another one is
+// an error and not a call in the wrong place (#99).
+func TestMCP_Cleanup_Style(t *testing.T) {
+	dir := setupMCPProject(t, map[string]string{"a.go": strings.ReplaceAll(applySource, "X", "A")})
+	s := newTestServer(t, "test")
+	for style, isErr := range map[string]bool{"": false, "defer": false, "explicit": true} {
+		tool := pathTool{handler: s.handleAddMissingCleanup, args: map[string]any{"acquire_pattern": "$f, $err := os.Open($x)", "cleanup_style": style}}
+		got, isError := callPath(t, tool, dir)
+		if isError != isErr || !strings.Contains(got, "defer") {
+			t.Errorf("%q: %s", style, got)
+		}
+	}
+}

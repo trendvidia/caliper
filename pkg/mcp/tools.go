@@ -571,11 +571,6 @@ and want to auto-fix them. Always preview first.`,
 				"type":        "string",
 				"description": "Method to call for cleanup. Default: \"Close\".",
 			},
-			"cleanup_style": map[string]any{
-				"type":        "string",
-				"enum":        []string{"defer", "explicit"},
-				"description": "\"defer\" (default): insert defer after acquisition. \"explicit\": insert explicit call before each return.",
-			},
 			"path": map[string]any{
 				"type":        "string",
 				"description": "Directory, with everything below it, or one .go file. Defaults to current working directory.",

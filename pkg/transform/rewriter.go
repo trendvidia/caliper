@@ -510,7 +510,6 @@ func (am *APIMigration) run(preview bool) (*Result, error) {
 type CleanupInserter struct {
 	AcquirePattern string
 	ReleaseMethod  string
-	Style          string // "defer" or "explicit"
 	// InFile, if set, limits the changes to the files it reports true for.
 	InFile func(file string) bool
 	// AllowErrors makes Apply write code that does not compile.
@@ -518,18 +517,19 @@ type CleanupInserter struct {
 	engine      *analysis.Engine
 }
 
-// NewCleanupInserter creates a cleanup inserter.
+// NewCleanupInserter creates a cleanup inserter. The only style is "defer",
+// which "" stands for. A call before each return was offered as "explicit" and
+// came before the resource was used (#99).
 func NewCleanupInserter(engine *analysis.Engine, acquire, release, style string) (*CleanupInserter, error) {
 	if release == "" {
 		release = "Close"
 	}
-	if style == "" {
-		style = "defer"
+	if style != "" && style != "defer" {
+		return nil, fmt.Errorf("cleanup style %q is not supported: a deferred call (\"defer\") runs on every return and on a panic", style)
 	}
 	return &CleanupInserter{
 		AcquirePattern: acquire,
 		ReleaseMethod:  release,
-		Style:          style,
 		engine:         engine,
 	}, nil
 }
@@ -564,12 +564,7 @@ func (ci *CleanupInserter) run(preview bool) (*Result, error) {
 			continue
 		}
 
-		var cleanup string
-		if ci.Style == "defer" {
-			cleanup = fmt.Sprintf("defer %s.%s()", resourceVar, ci.ReleaseMethod)
-		} else {
-			cleanup = fmt.Sprintf("%s.%s()", resourceVar, ci.ReleaseMethod)
-		}
+		cleanup := fmt.Sprintf("defer %s.%s()", resourceVar, ci.ReleaseMethod)
 
 		// Determine insertion line: after the error check following the acquisition.
 		insertLine := ci.findInsertionLine(leak.Location)

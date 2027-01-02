@@ -12,6 +12,12 @@ All notable user-visible changes to caliper. Format roughly follows
   transform tools. A transform writes only when the call says
   `"preview": false`.
 
+### Removed
+
+- **The `explicit` style of `add_missing_cleanup`** (#99). It closed the
+  resource directly after it was opened, before it was used. Asking for it is
+  an error. In the library, `CleanupInserter` has no `Style` field any more.
+
 ### Added
 
 - **`allow_errors` for the transform tools** (#93), to write code that does not
