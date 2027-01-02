@@ -321,6 +321,34 @@ Caliper looks for `.caliper.pxf` in the current directory and walks up to the
 nearest ancestor. The format is [PXF](https://github.com/trendvidia/protowire),
 a text encoding of proto3 messages.
 
+### Choosing rules and severities
+
+```
+rules {
+  disable = ["defer_in_loop"]
+}
+severity = {
+  nil_deref: "error"
+}
+```
+
+`severity` applies to `caliper-analyze` and to the MCP tools.
+
+`rules` decides what `caliper-analyze` runs when `--rules` is not given:
+
+- `disable` takes rules out of the default set.
+- `enable` replaces the default set. It can name a rule that is not in it,
+  such as `unlocked_field`.
+- `disable` wins over `enable`, and `--rules` wins over both.
+
+A name is the kind a finding carries. `lock_violation` and
+`blocking_under_lock` are therefore two names, though one check finds both.
+`caliper-analyze` can't run a rule that needs arguments, such as
+`resource_leak`. It says so on stderr and runs the others. If no rule is left
+it fails, so that an empty report always means something ran.
+
+`rules` does not affect the MCP tools. An agent that calls one is asking for it.
+
 ### Extending the unchecked-error allowlist
 
 `find_unchecked_error` ships with a small built-in allowlist of stdlib APIs
@@ -371,7 +399,7 @@ skipped at config load and a diagnostic is written to stderr.
 
 Caliper caches read-only tool-call results to `$TMPDIR/caliper-cache/`
 keyed on a hash of (tool name, analysis path, arguments, source-file
-fingerprint). Repeat invocations of the same check with the same args
+fingerprint, `.caliper.pxf`). Repeat invocations of the same check with the same args
 against unchanged source return immediately, skipping the multi-second
 `go/packages` load. This particularly helps when MCP clients (e.g.,
 Claude Code) tear down and re-spawn the server between tool batches.

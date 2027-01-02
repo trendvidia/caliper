@@ -15,6 +15,17 @@ All notable user-visible changes to caliper. Format roughly follows
 
 ### Fixed
 
+- **`caliper-analyze` applies `rules` and `severity` from `.caliper.pxf`**
+  (#62). It read them and did nothing, so a disabled rule still reported.
+  `rules.enable` now replaces the default rules and can name an opt-in one,
+  `rules.disable` takes rules out, and `--rules` overrides both. It fails if
+  the config leaves no rule to run. Findings can disappear or change severity
+  in a project that has these blocks.
+- **The MCP tools take `severity` from the analyzed project's config** (#62),
+  not only from the directory the server was started in, and an edit to
+  `.caliper.pxf` shows in the next answer. `check_path_property` applies it
+  too. The descriptions no longer say that `rules` affects the tools: a tool
+  that is called runs.
 - **`find_goroutine_leak` asks whether the loop can end** (#54). A loop
   that ends with `return`, `break`, `goto`, `panic` or `os.Exit` is no
   longer reported. An endless loop is reported even when it receives from a

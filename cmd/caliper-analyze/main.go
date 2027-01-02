@@ -19,14 +19,15 @@
 //	  > findings.sarif
 //
 // `--workspace` defaults to the current working directory.
-// `--rules` defaults to templates.DefaultKinds (the curated PR rule set).
-// unlocked_field is not in it, and runs only when named.
+// `--rules` defaults to what the project's config enables, or else to
+// templates.DefaultKinds (the curated PR rule set). unlocked_field is not in
+// that set, and runs only when named here or in the config.
 // `--format` defaults to "sarif"; "json" emits the raw []templates.Finding.
 //
 // The workspace must be a buildable Go module (go.mod plus sources). The
 // project's `.caliper.pxf` (walked up from --workspace) is honored —
-// severity overrides, rule enable/disable, and infallible-method
-// allowlists apply just like under MCP.
+// its severity overrides, its rules block (unless --rules is given), and its
+// infallible-method allowlists. Its engine block is not.
 //
 // Exit codes:
 //
@@ -38,10 +39,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/trendvidia/caliper/pkg/analysis"
@@ -94,26 +98,28 @@ func resolveVersion() string {
 }
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintf(os.Stderr, "caliper-analyze: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	workspace := flag.String("workspace", ".", "Path to the Go module to analyze (must contain go.mod)")
-	rulesFlag := flag.String("rules", "", "Comma-separated rule kinds to run (default: all PR-default rules)")
-	format := flag.String("format", "sarif", `Output format: "sarif" or "json"`)
-	versionFlag := flag.Bool("version", false, "Print version and exit")
-	flag.Parse()
-
-	if *versionFlag {
-		fmt.Println(resolveVersion())
-		return nil
+func run(args []string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("caliper-analyze", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	workspace := flags.String("workspace", ".", "Path to the Go module to analyze (must contain go.mod)")
+	rulesFlag := flags.String("rules", "", "Comma-separated rule kinds to run (default: the rules .caliper.pxf enables, or all PR-default rules)")
+	format := flags.String("format", "sarif", `Output format: "sarif" or "json"`)
+	versionFlag := flags.Bool("version", false, "Print version and exit")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
 	}
 
-	rules, err := resolveRules(*rulesFlag)
-	if err != nil {
+	if *versionFlag {
+		_, err := fmt.Fprintln(stdout, resolveVersion())
 		return err
 	}
 
@@ -122,6 +128,21 @@ func run() error {
 	cfg, err := config.Load(*workspace)
 	if err != nil {
 		return fmt.Errorf("load .caliper.pxf: %w", err)
+	}
+	rules, err := resolveRules(*rulesFlag)
+	if err != nil {
+		return err
+	}
+	fromConfig := len(rules) == 0
+	if fromConfig {
+		var skipped []string
+		rules, skipped = configRules(cfg)
+		for _, kind := range skipped {
+			_, _ = fmt.Fprintf(stderr, "caliper-analyze: skipping %q from rules.enable in .caliper.pxf: unknown, or needs arguments\n", kind)
+		}
+		if len(rules) == 0 {
+			return errors.New("the rules block in .caliper.pxf leaves no rule to run")
+		}
 	}
 	state := templates.NewInfallibleState(cfg.Infallible())
 
@@ -132,14 +153,14 @@ func run() error {
 
 	var findings []templates.Finding
 	for _, kind := range rules {
-		tmpl := templates.ByKind(kind)
-		if tmpl == nil {
-			// Already validated in resolveRules but defense-in-depth: skip
-			// rather than crash if ByKind grows new "needs params" cases.
-			fmt.Fprintf(os.Stderr, "caliper-analyze: skipping rule %q (no zero-arg constructor)\n", kind)
-			continue
+		for _, f := range templates.RunTemplateWithConfig(engine, templates.ByKind(kind), state) {
+			// one template can report kinds the config treats differently
+			if fromConfig && !cfg.RuleEnabled(f.Kind) {
+				continue
+			}
+			f.Severity = cfg.SeverityFor(f.Kind, f.Severity)
+			findings = append(findings, f)
 		}
-		findings = append(findings, templates.RunTemplateWithConfig(engine, tmpl, state)...)
 	}
 
 	switch *format {
@@ -148,10 +169,10 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("render sarif: %w", err)
 		}
-		_, err = os.Stdout.Write(append(out, '\n'))
+		_, err = stdout.Write(append(out, '\n'))
 		return err
 	case "json":
-		enc := json.NewEncoder(os.Stdout)
+		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(findings)
 	default:
@@ -160,13 +181,13 @@ func run() error {
 }
 
 // resolveRules parses --rules into a validated kind list. Empty input
-// yields templates.DefaultKinds (the PR-default set). Unknown kinds —
+// yields none: the config decides. Unknown kinds —
 // or kinds that ByKind cannot construct without params (resource_leak)
 // — produce a flag error so the operator notices typos at startup
 // instead of silently getting an empty findings list.
 func resolveRules(input string) ([]string, error) {
 	if strings.TrimSpace(input) == "" {
-		return templates.DefaultKinds, nil
+		return nil, nil
 	}
 	var out []string
 	for _, raw := range strings.Split(input, ",") {
@@ -179,8 +200,30 @@ func resolveRules(input string) ([]string, error) {
 		}
 		out = append(out, k)
 	}
-	if len(out) == 0 {
-		return templates.DefaultKinds, nil
-	}
 	return out, nil
+}
+
+// configRules returns the kinds to run when --rules names none: the config's
+// enable list or else the PR-default set, without what the config disables.
+// skipped holds the enabled kinds that can't be run from here.
+func configRules(cfg *config.Config) (rules, skipped []string) {
+	kinds := cfg.EnabledRules()
+	if len(kinds) == 0 {
+		// lock_violation's template reports blocking_under_lock too, which
+		// has to go on when only lock_violation is disabled
+		kinds = append(slices.Clone(templates.DefaultKinds), "blocking_under_lock")
+	}
+	seen := make(map[string]bool)
+	for _, kind := range kinds {
+		tmpl := templates.ByKind(kind)
+		if tmpl == nil {
+			skipped = append(skipped, kind)
+			continue
+		}
+		if cfg.RuleEnabled(kind) && !seen[tmpl.Name()] {
+			seen[tmpl.Name()] = true
+			rules = append(rules, kind)
+		}
+	}
+	return rules, skipped
 }

@@ -14,7 +14,7 @@ import (
 )
 
 // Engine plumbing: defaultPath, getEngine, getEngineWithProgress,
-// infallibleStateFor, runTemplate, invalidateEngine.
+// projectConfig, runTemplate, invalidateEngine.
 
 // defaultPath returns the given path or the configured default.
 func (s *Server) defaultPath(path string) string {
@@ -75,43 +75,33 @@ func (s *Server) getEngineWithProgress(path string, prog *progress) (*analysis.E
 		prog.send(1, 3, "Packages loaded")
 	}
 
-	// Resolve project-local config by walking up from the analysis path.
-	// Falls back to the server-boot config if no project file is found —
-	// the boot config still governs cache size, severity, etc., and
-	// supplies an Infallible block as a global default.
-	state := s.infallibleStateFor(absPath)
-	s.cache.put(absPath, eng, state)
+	s.cache.put(absPath, eng)
 	return eng, unlock, nil
 }
 
-// infallibleStateFor returns the project-local InfallibleState for the
-// given analysis path: walks up from absPath looking for .caliper.pxf,
-// falling back to the server-boot config if no project-local file
-// exists. The two are NOT merged — a project file fully overrides.
-func (s *Server) infallibleStateFor(absPath string) *templates.InfallibleState {
-	cfg, err := config.Load(absPath)
+// projectConfig returns the config for the given analysis path, found by
+// walking up from it. One that can't be read must not stop the analysis, so
+// the server's own, loaded where it was started, stands in.
+//
+// It is read on every call: an engine outlives an edit to the config.
+func (s *Server) projectConfig(path string) *config.Config {
+	cfg, err := config.Load(path)
 	if err != nil {
-		// Fall back to boot config silently — config-load errors
-		// shouldn't crash analysis.
-		fmt.Fprintf(os.Stderr, "caliper: load project config from %s: %v\n", absPath, err)
-		return templates.NewInfallibleState(s.cfg.Infallible())
+		fmt.Fprintf(os.Stderr, "caliper: load project config from %s: %v\n", path, err)
+		return s.cfg
 	}
-	if inf := cfg.Infallible(); inf != nil {
-		return templates.NewInfallibleState(inf)
-	}
-	return templates.NewInfallibleState(s.cfg.Infallible())
+	return cfg
 }
 
-// runTemplate runs tmpl against engine with the project-local
-// InfallibleState resolved for path. Wraps templates.RunTemplateWithConfig
-// so handlers don't need to thread the state through themselves.
+// runTemplate runs tmpl against engine under the config for path: its
+// infallible block, or the server's own if it has none, and its severities.
 func (s *Server) runTemplate(path string, engine *analysis.Engine, tmpl templates.Template) []templates.Finding {
-	absPath, err := filepath.Abs(path)
-	if err != nil {
-		absPath = path
+	inf := s.projectConfig(path).Infallible()
+	if inf == nil {
+		inf = s.cfg.Infallible()
 	}
-	state := s.cache.infallibleFor(absPath)
-	return templates.RunTemplateWithConfig(engine, tmpl, state)
+	findings := templates.RunTemplateWithConfig(engine, tmpl, templates.NewInfallibleState(inf))
+	return s.applySeverityOverrides(path, findings)
 }
 
 // invalidateEngine removes the cached engine for the given path.

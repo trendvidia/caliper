@@ -566,6 +566,7 @@ func (s *Server) handleCheckPathProperty(ctx context.Context, req mcpsdk.CallToo
 		}
 	}
 
+	findings = s.applySeverityOverrides(path, findings)
 	return jsonResult(map[string]any{
 		"property":       property,
 		"from_pattern":   fromPattern,

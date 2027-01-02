@@ -78,13 +78,12 @@ func filterFindings(findings []templates.Finding, req mcpsdk.CallToolRequest) []
 }
 
 // applySeverityOverrides re-stamps each finding's severity from the
-// configured per-rule overrides in .caliper.pxf.
-func (s *Server) applySeverityOverrides(findings []templates.Finding) []templates.Finding {
-	if s.cfg == nil {
-		return findings
-	}
+// overrides in the .caliper.pxf for path, or else in the server's own.
+func (s *Server) applySeverityOverrides(path string, findings []templates.Finding) []templates.Finding {
+	cfg := s.projectConfig(path)
 	for i := range findings {
-		findings[i].Severity = s.cfg.SeverityFor(findings[i].Kind, findings[i].Severity)
+		f := &findings[i]
+		f.Severity = cfg.SeverityFor(f.Kind, s.cfg.SeverityFor(f.Kind, f.Severity))
 	}
 	return findings
 }
@@ -98,16 +97,13 @@ type compactFinding struct {
 	Count int    `json:"count,omitempty"` // >1 when consecutive identical findings are grouped
 }
 
-// findingsResult builds a JSON result from findings, applying config
-// overrides. Format modes via the optional request:
+// findingsResult builds a JSON result from findings. Format modes via the optional request:
 //
 //   - "compact" (default): short keys, relative paths, flat list
 //   - "summary": counts by severity only, no individual findings
 //   - "grouped": findings grouped by file for readability
 //   - "sarif": SARIF v2.1.0 for GitHub Code Scanning
 func (s *Server) findingsResult(findings []templates.Finding, req ...mcpsdk.CallToolRequest) *mcpsdk.CallToolResult {
-	findings = s.applySeverityOverrides(findings)
-
 	var format string
 	if len(req) > 0 {
 		findings = filterFindings(findings, req[0])

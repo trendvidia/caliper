@@ -4,10 +4,13 @@
 package config
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/trendvidia/protowire-go/encoding/pxf"
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/trendvidia/caliper/pkg/caliperpb"
 )
@@ -103,6 +106,26 @@ func (c *Config) RuleEnabled(name string) bool {
 		}
 	}
 	return true
+}
+
+// EnabledRules returns the rules.enable list, empty when every rule is active.
+func (c *Config) EnabledRules() []string {
+	if c == nil {
+		return nil
+	}
+	return c.pb.GetRules().GetEnable()
+}
+
+// Hash identifies what the config says, for keying results made under it.
+func (c *Config) Hash() string {
+	if c == nil {
+		return ""
+	}
+	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(c.pb)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 // DefaultPath returns the configured default path, or "." if not set.
