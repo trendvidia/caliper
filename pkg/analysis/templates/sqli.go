@@ -6,9 +6,9 @@ package templates
 import (
 	"fmt"
 	"go/ast"
+	"go/types"
+	"slices"
 	"strings"
-
-	"github.com/trendvidia/caliper/pkg/analysis/cfg"
 )
 
 // SQLInjection detects potential SQL injection vulnerabilities by finding
@@ -31,61 +31,27 @@ var sqlMethods = map[string]bool{
 }
 
 func (si *SQLInjection) Analyze(ctx *TemplateContext) []Finding {
+	if ctx.Func.Func.Body == nil {
+		return nil
+	}
 	var findings []Finding
-
-	sourceNodes(ctx.CFG, func(_ *cfg.Block, node ast.Node) {
-		if f := si.checkNode(ctx, node); f != nil {
-			findings = append(findings, *f)
+	ast.Inspect(ctx.Func.Func.Body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if f := si.checkCall(ctx, call); f != nil {
+				findings = append(findings, *f)
+			}
 		}
+		return true
 	})
-
 	return findings
 }
 
-func (si *SQLInjection) checkNode(ctx *TemplateContext, node ast.Node) *Finding {
-	var call *ast.CallExpr
-
-	switch n := node.(type) {
-	case *ast.ExprStmt:
-		c, ok := n.X.(*ast.CallExpr)
-		if !ok {
-			return nil
-		}
-		call = c
-	case *ast.AssignStmt:
-		if len(n.Rhs) != 1 {
-			return nil
-		}
-		c, ok := n.Rhs[0].(*ast.CallExpr)
-		if !ok {
-			return nil
-		}
-		call = c
-	default:
+func (si *SQLInjection) checkCall(ctx *TemplateContext, call *ast.CallExpr) *Finding {
+	queryArg := sqlQueryArg(ctx.Func.Info, call)
+	if queryArg == nil {
 		return nil
 	}
-
-	if !si.isSQLCall(call) {
-		return nil
-	}
-
-	// Determine which argument is the query string.
-	// For *Context variants the first arg is context.Context, so the
-	// query is the second argument; otherwise it is the first.
-	queryIdx := 0
-	if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
-		if strings.HasSuffix(sel.Sel.Name, "Context") {
-			queryIdx = 1
-		}
-	}
-
-	if queryIdx >= len(call.Args) {
-		return nil
-	}
-
-	queryArg := call.Args[queryIdx]
-
-	severity, unsafe := si.classifyArg(ctx, queryArg)
+	severity, unsafe := classifyQuery(ctx.Func.Info, queryArg)
 	if !unsafe {
 		return nil
 	}
@@ -102,56 +68,40 @@ func (si *SQLInjection) checkNode(ctx *TemplateContext, node ast.Node) *Finding 
 	}
 }
 
-// isSQLCall returns true if the call expression is a method call to one
-// of the known SQL query/exec methods. When type information is
-// available the receiver type is also checked.
-func (si *SQLInjection) isSQLCall(call *ast.CallExpr) bool {
+// sqlQueryArg returns the query of a call to one of the SQL methods, or nil.
+// It is the first parameter that is a string, as a context or options can come
+// before it: pgx has Query(ctx, sql, args...).
+func sqlQueryArg(info *types.Info, call *ast.CallExpr) ast.Expr {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || !sqlMethods[sel.Sel.Name] {
+		return nil
+	}
+	t := info.TypeOf(call.Fun)
+	if t == nil {
+		return nil
+	}
+	sig, ok := t.Underlying().(*types.Signature)
 	if !ok {
-		return false
+		return nil
 	}
-	if !sqlMethods[sel.Sel.Name] {
-		return false
+	for i := range min(sig.Params().Len(), len(call.Args)) {
+		if b, ok := sig.Params().At(i).Type().Underlying().(*types.Basic); ok && b.Kind() == types.String {
+			return call.Args[i]
+		}
 	}
-	return true
+	return nil
 }
 
-// classifyArg decides whether a query argument is safe. It returns the
-// severity ("error" for direct concatenation, "warning" for indirect)
-// and whether the argument should be reported.
-func (si *SQLInjection) classifyArg(ctx *TemplateContext, arg ast.Expr) (string, bool) {
-	switch a := arg.(type) {
-	case *ast.BasicLit:
-		// String literal — safe.
-		return "", false
-
-	case *ast.BinaryExpr:
-		// String concatenation — direct injection.
+// classifyQuery decides whether a query is safe. It returns the severity
+// ("error" for one built in the call, "warning" for one in a variable) and
+// whether it should be reported.
+func classifyQuery(info *types.Info, arg ast.Expr) (string, bool) {
+	if isUnsafeExpr(info, arg) {
 		return "error", true
-
-	case *ast.CallExpr:
-		if isFmtSprintf(a) {
-			// fmt.Sprintf — unsafe unless all format args are constants.
-			if allConstantArgs(a) {
-				return "", false
-			}
-			return "error", true
-		}
-		return "", false
-
-	case *ast.Ident:
-		// Could be a constant or a variable.
-		if a.Obj != nil {
-			if isConstantIdent(a) {
-				return "", false
-			}
-			if isUnsafeAssignment(a) {
-				return "warning", true
-			}
-		}
-		return "", false
 	}
-
+	if id, ok := ast.Unparen(arg).(*ast.Ident); ok && info.Types[id].Value == nil && isUnsafeAssignment(info, id) {
+		return "warning", true
+	}
 	return "", false
 }
 
@@ -168,43 +118,9 @@ func isFmtSprintf(call *ast.CallExpr) bool {
 	return ident.Name == "fmt" && sel.Sel.Name == "Sprintf"
 }
 
-// allConstantArgs checks whether all non-format arguments to a
-// fmt.Sprintf call are constants.
-func allConstantArgs(call *ast.CallExpr) bool {
-	// Skip the format string (first arg).
-	for i := 1; i < len(call.Args); i++ {
-		switch call.Args[i].(type) {
-		case *ast.BasicLit:
-			// Fine — literal constant.
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-// isConstantIdent checks if an identifier refers to a constant.
-func isConstantIdent(ident *ast.Ident) bool {
-	if ident.Obj == nil {
-		return false
-	}
-	if ident.Obj.Kind == ast.Con {
-		return true
-	}
-	// Check if it was assigned from a string literal.
-	if vs, ok := ident.Obj.Decl.(*ast.ValueSpec); ok {
-		if len(vs.Values) == 1 {
-			if _, ok := vs.Values[0].(*ast.BasicLit); ok {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // isUnsafeAssignment checks if an identifier was assigned from a
 // concatenation or fmt.Sprintf call.
-func isUnsafeAssignment(ident *ast.Ident) bool {
+func isUnsafeAssignment(info *types.Info, ident *ast.Ident) bool {
 	if ident.Obj == nil {
 		return false
 	}
@@ -221,34 +137,66 @@ func isUnsafeAssignment(ident *ast.Ident) bool {
 		if idx < 0 || idx >= len(decl.Rhs) {
 			// Single RHS expression assigned to single LHS.
 			if len(decl.Rhs) == 1 {
-				return isUnsafeExpr(decl.Rhs[0])
+				return isUnsafeExpr(info, decl.Rhs[0])
 			}
 			return false
 		}
-		return isUnsafeExpr(decl.Rhs[idx])
+		return isUnsafeExpr(info, decl.Rhs[idx])
 	case *ast.ValueSpec:
 		if len(decl.Values) == 1 {
-			return isUnsafeExpr(decl.Values[0])
+			return isUnsafeExpr(info, decl.Values[0])
 		}
 	}
 	return false
 }
 
-// isUnsafeExpr returns true for expressions that indicate dynamic query
-// building (concatenation or fmt.Sprintf).
-func isUnsafeExpr(expr ast.Expr) bool {
-	switch e := expr.(type) {
+// isUnsafeExpr returns true for a query that is built from a value: joined, or
+// with fmt.Sprintf. What the compiler takes as a constant is safe, and so is a
+// number, in Sprintf or from strconv.
+func isUnsafeExpr(info *types.Info, expr ast.Expr) bool {
+	switch e := ast.Unparen(expr).(type) {
 	case *ast.BinaryExpr:
-		return true
+		return joinsValue(info, e.X) || joinsValue(info, e.Y)
 	case *ast.CallExpr:
-		return isFmtSprintf(e) && !allConstantArgs(e)
+		return isFmtSprintf(e) && slices.ContainsFunc(e.Args[1:], func(arg ast.Expr) bool {
+			if info.Types[arg].Value != nil {
+				return false
+			}
+			t := info.TypeOf(arg)
+			if t == nil {
+				return true
+			}
+			b, ok := t.(*types.Basic) // a named type can have a String method
+			return !ok || b.Info()&(types.IsNumeric|types.IsBoolean) == 0
+		})
 	}
 	return false
+}
+
+// joinsValue reports whether a part of a joined query is a value that can hold
+// any text.
+func joinsValue(info *types.Info, part ast.Expr) bool {
+	part = ast.Unparen(part)
+	if info.Types[part].Value != nil {
+		return false
+	}
+	switch e := part.(type) {
+	case *ast.BinaryExpr:
+		return joinsValue(info, e.X) || joinsValue(info, e.Y)
+	case *ast.CallExpr:
+		if isFmtSprintf(e) {
+			return isUnsafeExpr(info, e)
+		}
+		if fn := calledFunc(info, e); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "strconv" {
+			return fn.Name() != "Itoa" && !strings.HasPrefix(fn.Name(), "Format")
+		}
+	}
+	return true
 }
 
 // describeExpr produces a short human-readable description of an expression.
 func describeExpr(expr ast.Expr) string {
-	switch expr.(type) {
+	switch ast.Unparen(expr).(type) {
 	case *ast.BinaryExpr:
 		return "string concatenation"
 	case *ast.CallExpr:

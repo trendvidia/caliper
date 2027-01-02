@@ -17,10 +17,14 @@ func TestMCP_Transform_Compiles(t *testing.T) {
 	for _, tool := range []pathTool{
 		{"apply_transform", s.handleApplyTransform, map[string]any{"match": "$x.Close()", "replace": "$x.Shut()"}},
 		{"migrate_api", s.handleMigrateAPI, map[string]any{"rules": []any{map[string]any{"old": "$x.Close()", "new": "$x.Shut()"}}}},
-		{"add_missing_cleanup", s.handleAddMissingCleanup, map[string]any{"acquire_pattern": "$f, $err := os.Open($x)", "release_method": "Shut"}},
+		{"add_missing_cleanup", s.handleAddMissingCleanup, map[string]any{"acquire_pattern": "$f, $err := os.Open($x)", "release_method": "Close"}},
 	} {
 		t.Run(tool.name, func(t *testing.T) {
-			source := strings.ReplaceAll(applySource, "X", "A")
+			source, want := strings.ReplaceAll(applySource, "X", "A"), "f.Shut undefined"
+			if tool.name == "add_missing_cleanup" {
+				// the line after is out of the scope of f
+				source, want = "package testpkg\n\nimport \"os\"\n\nfunc open() {\n\tif f, err := os.Open(\"a\"); err == nil { println(f.Name()) }\n}\n", "undefined: f"
+			}
 			dir := setupMCPProject(t, map[string]string{"a.go": source})
 			written := func() bool {
 				text, err := os.ReadFile(filepath.Join(dir, "a.go"))
@@ -29,7 +33,6 @@ func TestMCP_Transform_Compiles(t *testing.T) {
 				}
 				return string(text) != source
 			}
-			const want = "f.Shut undefined"
 			if got, isError := callPath(t, tool, dir); isError || !strings.Contains(got, want) || !strings.Contains(got, "allow_errors") {
 				t.Errorf("preview: %s", got)
 			}
@@ -105,5 +108,16 @@ func TestMCP_Cleanup_Style(t *testing.T) {
 		if isError != isErr || !strings.Contains(got, "defer") {
 			t.Errorf("%q: %s", style, got)
 		}
+	}
+}
+
+// TestMCP_ResourceLeak_NoMethod: a release method that nothing has is an error,
+// as no finding would read as no leak (#103).
+func TestMCP_ResourceLeak_NoMethod(t *testing.T) {
+	dir := setupMCPProject(t, map[string]string{"a.go": strings.ReplaceAll(applySource, "X", "A")})
+	s := newTestServer(t, "test")
+	tool := pathTool{handler: s.handleFindResourceLeak, args: map[string]any{"acquire_pattern": "$f, $err := os.Open($x)", "release_method": "Shut"}}
+	if got, isError := callPath(t, tool, dir); !isError || !strings.Contains(got, "has a method Shut") {
+		t.Error(got)
 	}
 }

@@ -149,21 +149,22 @@ var findResourceLeakTool = mcpsdk.Tool{
 	Name: "find_resource_leak",
 	Description: `Find resources that are acquired but not properly released on all code paths.
 
-This tool builds a control flow graph for each function and checks that
-every acquisition of a resource is followed by a matching release on ALL
-paths to function exit (including error returns and panics).
+It follows each path from the acquisition to a return or the end of the
+function, and reports the resource if a path does not release it.
 
-COMMON PATTERNS IT CATCHES:
-  - os.Open() without defer f.Close()
-  - sql.Query() without defer rows.Close()
-  - sync.Mutex.Lock() without Unlock() on error paths
-  - net.Dial() without conn.Close()
+WHAT IT CATCHES:
+  - f, err := os.Open() without f.Close(), on any path that has the file
+  - rows, err := db.Query() without rows.Close()
+  - resp, err := http.Get() without resp.Body.Close()
 
-HOW IT WORKS INTERNALLY (you don't need to specify this):
-  The tool compiles your acquire/release pair into a path property:
-  "on ALL paths from acquire to function exit, release must occur."
-  This is equivalent to the CTL formula AF(release) — but you never
-  need to write that. Just specify what acquires and what releases.
+WHAT IS SAFE:
+  - The path where the acquisition failed: if err != nil { return err }
+  - A resource that is returned, stored, sent on a channel, or passed to a
+    function that releases or keeps it
+
+WHAT IT DOES NOT CATCH:
+  - A resource that was handed over like this and is then never released
+  - An acquisition inside a function literal
 
 USE THIS TOOL WHEN: you suspect resource leaks, or before/after refactoring
 code that handles resources. Also useful for reviewing new code that opens
@@ -197,7 +198,7 @@ Examples:
 			"severity": map[string]any{
 				"type":        "string",
 				"enum":        []string{"any_path", "all_paths"},
-				"description": "\"all_paths\" (default): only report when release is missing on EVERY path (definite leak). \"any_path\": report when missing on ANY path (possible leak). Use \"any_path\" for stricter analysis.",
+				"description": "Has no effect: a resource is reported when the release is missing on any path, with either value.",
 			},
 		},
 		Required: []string{"acquire_pattern"},
@@ -697,12 +698,14 @@ are concatenated into SQL queries instead of using parameterized queries.
 WHAT IT CATCHES:
   - db.Query("SELECT ... " + userInput)
   - db.Exec(fmt.Sprintf("INSERT ... %s", userInput))
-  - Any string concatenation or formatting into Query/Exec/QueryRow calls
+  - Any string concatenation or formatting into Query/Exec/QueryRow calls,
+    also with a context before the query, as in pgx: conn.Exec(ctx, "..." + x)
   - Both direct and indirect concatenation patterns
 
 WHAT IS SAFE:
   - db.Query("SELECT * FROM users WHERE id = ?", id) (parameterized)
-  - db.Query(constantQuery)  (compile-time constant)
+  - db.Query(constantQuery)  (compile-time constant, joined ones included)
+  - "LIMIT " + strconv.Itoa(n), fmt.Sprintf("LIMIT %d", n)  (a number)
   - db.Query("SELECT 1")     (string literal)
 
 USE THIS TOOL WHEN: auditing code for SQL injection vulnerabilities,

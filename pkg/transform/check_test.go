@@ -154,9 +154,10 @@ func TestMigration_Imports(t *testing.T) {
 }
 
 // TestCleanup_Variable: the resource is closed and not the error, whatever
-// order the bindings are in (#87).
+// order the bindings are in (#87), and one that is closed is not closed again
+// (#103).
 func TestCleanup_Variable(t *testing.T) {
-	src := "package testpkg\n\nimport \"os\"\n\ntype s struct{ f *os.File }\n\nfunc open(name string) error {\n\tf, err := os.Open(name)\n\tif err != nil {\n\t\treturn err\n\t}\n\t_ = f.Name()\n\treturn nil\n}\n\nfunc (s *s) open(name string) (err error) {\n\ts.f, err = os.Open(name)\n\treturn err\n}\n"
+	src := "package testpkg\n\nimport \"os\"\n\ntype s struct{ f *os.File }\n\nfunc open(name string) error {\n\tf, err := os.Open(name)\n\tif err != nil {\n\t\treturn err\n\t}\n\t_ = f.Name()\n\treturn nil\n}\n\nfunc closed(name string) error {\n\tf, err := os.Open(name)\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer f.Close()\n\treturn nil\n}\n\nfunc (s *s) open(name string) (err error) {\n\ts.f, err = os.Open(name)\n\treturn err\n}\n"
 	engine, dir := project(t, map[string]string{"a.go": src})
 	for acquire, want := range map[string]string{
 		"$f, $err := os.Open($name)": "defer f.Close()",
@@ -181,7 +182,12 @@ func TestCleanup_Variable(t *testing.T) {
 		}
 	}
 	ci, _ := NewCleanupInserter(engine, "$f, $err := os.Open($name)", "Shut", "")
-	wantRefused(t, dir, map[string]string{"a.go": src}, ci.Apply, "f.Shut undefined")
+	if _, err := ci.Apply(); err == nil || !strings.Contains(err.Error(), "has a method Shut") {
+		t.Errorf("error %v for a method that a file does not have", err)
+	}
+	if got := readFile(t, filepath.Join(dir, "a.go")); got != src {
+		t.Errorf("changed to %s", got)
+	}
 }
 
 // TestWriteEdits_PutsBack: if a file cannot be written, the ones before it are

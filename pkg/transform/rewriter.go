@@ -551,6 +551,9 @@ func (ci *CleanupInserter) run(preview bool) (*Result, error) {
 	}
 
 	leaks := templates.RunTemplate(ci.engine, tmpl)
+	if err := tmpl.Err(); err != nil {
+		return nil, err
+	}
 
 	result := &Result{Preview: preview}
 
