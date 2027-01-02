@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -89,7 +90,10 @@ type fieldUses struct {
 	// with the receiver's mutex held
 	underLock map[*ast.FuncDecl]bool
 	calls     map[*ast.FuncDecl]callSites
-	uses      map[*types.Var][]fieldUse
+	// local holds the function literals kept in a variable that the function
+	// does nothing with but call
+	local map[*ast.FuncLit]bool
+	uses  map[*types.Var][]fieldUse
 }
 
 type callSites struct{ held, bare int }
@@ -102,6 +106,7 @@ func newFieldUses(engine *analysis.Engine, funcs []*analysis.FuncContext) *field
 		owner:     make(map[*types.Var]string),
 		graphs:    make(map[*ast.BlockStmt]*cfg.Graph),
 		underLock: make(map[*ast.FuncDecl]bool),
+		local:     make(map[*ast.FuncLit]bool),
 	}
 	scope := funcs[0].Pkg.Types.Scope()
 	for _, name := range scope.Names() {
@@ -179,7 +184,57 @@ func (u *fieldUses) function(fn *ast.FuncDecl) {
 			}
 		}
 	}
+	u.onlyCalled(fn.Body)
 	u.body(fn, fn.Type, fn.Body, held, freshVars(u.info, fn.Body))
+}
+
+// onlyCalled adds to local the function literals of body that are assigned to
+// a variable whose every other use is a call, and not one in a go statement.
+func (u *fieldUses) onlyCalled(body *ast.BlockStmt) {
+	lits := make(map[types.Object][]*ast.FuncLit)
+	accounted := make(map[*ast.Ident]bool) // assigned to, or called
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			if len(n.Lhs) != len(n.Rhs) {
+				return true
+			}
+			for i, r := range n.Rhs {
+				id, isIdent := n.Lhs[i].(*ast.Ident)
+				lit, isLit := r.(*ast.FuncLit)
+				if isIdent && isLit {
+					v := u.info.ObjectOf(id)
+					lits[v] = append(lits[v], lit)
+					accounted[id] = true
+				}
+			}
+		case *ast.GoStmt:
+			if id, ok := n.Call.Fun.(*ast.Ident); ok {
+				lits[u.info.Uses[id]] = append(lits[u.info.Uses[id]], nil)
+			}
+		case *ast.CallExpr:
+			if id, ok := n.Fun.(*ast.Ident); ok {
+				accounted[id] = true
+			}
+		}
+		return true
+	})
+	escapes := make(map[types.Object]bool)
+	ast.Inspect(body, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && !accounted[id] {
+			escapes[u.info.Uses[id]] = true
+		}
+		return true
+	})
+	for v, ls := range lits {
+		// a variable from outside the body can be called from outside it
+		if v == nil || escapes[v] || v.Pos() < body.Pos() || v.Pos() >= body.End() || slices.Contains(ls, nil) {
+			continue
+		}
+		for _, l := range ls {
+			u.local[l] = true
+		}
+	}
 }
 
 // mutexesOf returns the names of the mutexes in the struct v is or points to.
@@ -339,8 +394,10 @@ func (u *fieldUses) record(fn *ast.FuncDecl, root ast.Node, held heldSet, fresh 
 			return false
 		case *ast.FuncLit:
 			in := heldSet{}
-			if passed[n] {
-				in = maps.Clone(held) // sort.Slice(c.items, func…) runs it now
+			if passed[n] || u.local[n] {
+				// sort.Slice(c.items, func…) runs it now, and a local
+				// function runs under the lock its maker holds
+				in = maps.Clone(held)
 			}
 			u.body(fn, n.Type, n.Body, in, fresh)
 			return false

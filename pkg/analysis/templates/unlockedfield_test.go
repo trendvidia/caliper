@@ -75,6 +75,12 @@ func (s *S) A() int { s.mu.Lock(); defer s.mu.Unlock(); return s.mid() }`, ""},
 func (s *S) lock() { s.mu.Lock() }
 func (s *S) Get() int { s.lock(); defer s.mu.Unlock(); return s.n }`, ""},
 		{"literal called under the lock", `func (s *S) Sort() { s.mu.Lock(); defer s.mu.Unlock(); sort.Slice(s.xs, func(i, j int) bool { return s.xs[i] < s.xs[j] }) }`, ""},
+		{"local function under the lock", `func (s *S) Twice() int { s.mu.Lock(); defer s.mu.Unlock(); get := func() int { return s.n }; return get() + get() }`, ""},
+		{"recursive local function", `func (s *S) Deep() { s.mu.Lock(); defer s.mu.Unlock(); var f func(int); f = func(i int) { if i > s.n { f(i - 1) } }; f(9) }`, ""},
+		{"local function returned", `func (s *S) Later() func() int { s.mu.Lock(); defer s.mu.Unlock(); get := func() int { return s.n }; get(); return get }`, "S.n"},
+		{"local function in a goroutine", `func (s *S) Apart() { s.mu.Lock(); defer s.mu.Unlock(); get := func() { println(s.n) }; get(); go get() }`, "S.n"},
+		{"function kept outside", `var hook func() int
+func (s *S) Keep() { s.mu.Lock(); defer s.mu.Unlock(); hook = func() int { return s.n } }`, "S.n"},
 		{"address", `func (s *S) Addr() *int { return &s.n }`, ""},
 
 		{"method value may run unlocked", `
