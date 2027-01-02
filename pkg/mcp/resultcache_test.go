@@ -44,79 +44,15 @@ func TestResultCache_Miss(t *testing.T) {
 	}
 }
 
-func TestResultCache_FingerprintInvariantUnchanged(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	c := newResultCache(t.TempDir())
-
-	fp1, err := c.fingerprint(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fp1 == "" {
-		t.Fatal("fingerprint must be non-empty for non-empty dir")
-	}
-
-	// Reset the per-process memo so we recompute from disk.
-	c.fpCache = map[string]string{}
-
-	fp2, err := c.fingerprint(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fp1 != fp2 {
-		t.Errorf("fingerprint must be stable across calls; got %s then %s", fp1, fp2)
-	}
-}
-
-func TestResultCache_FingerprintChangesOnEdit(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "a.go")
-	if err := os.WriteFile(path, []byte("package x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	c := newResultCache(t.TempDir())
-
-	fp1, err := c.fingerprint(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Mutate file content + bump mtime explicitly so the change is
-	// observable even on filesystems with second-grained mtime.
-	time.Sleep(10 * time.Millisecond)
-	if err := os.WriteFile(path, []byte("package x\n\nvar y = 1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	future := time.Now().Add(time.Second)
-	if err := os.Chtimes(path, future, future); err != nil {
-		t.Fatal(err)
-	}
-
-	c.fpCache = map[string]string{} // bypass per-process memo
-	fp2, err := c.fingerprint(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fp1 == fp2 {
-		t.Errorf("fingerprint must change when source files change; got %s both times", fp1)
-	}
-}
-
 func TestResultCache_KeyVariesByArgs(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	c := newResultCache(t.TempDir())
 
-	k1, err := c.keyFor("find_unchecked_error", dir, "", map[string]any{"path": dir, "include_defers": false})
+	k1, err := c.keyFor("find_unchecked_error", dir, "", "", map[string]any{"path": dir, "include_defers": false})
 	if err != nil {
 		t.Fatal(err)
 	}
-	k2, err := c.keyFor("find_unchecked_error", dir, "", map[string]any{"path": dir, "include_defers": true})
+	k2, err := c.keyFor("find_unchecked_error", dir, "", "", map[string]any{"path": dir, "include_defers": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +67,7 @@ func TestResultCache_EvictionRespectsMaxBytes(t *testing.T) {
 	// Pre-populate three large files with stale mtimes ascending,
 	// then a fresh small file. Set maxBytes well below the total —
 	// the older large files should be the ones evicted.
-	c := &resultCache{dir: dir, maxBytes: 200, fpCache: map[string]string{}}
+	c := &resultCache{dir: dir, maxBytes: 200}
 
 	mkfile := func(name string, size int, ageHrs int) string {
 		p := filepath.Join(dir, name+".json")
@@ -168,7 +104,7 @@ func TestResultCache_EvictionRespectsMaxBytes(t *testing.T) {
 
 func TestResultCache_NoEvictionWhenUnderBudget(t *testing.T) {
 	dir := t.TempDir()
-	c := &resultCache{dir: dir, maxBytes: 1 << 20, fpCache: map[string]string{}}
+	c := &resultCache{dir: dir, maxBytes: 1 << 20}
 
 	want := &mcpsdk.CallToolResult{
 		Content: []mcpsdk.Content{mcpsdk.TextContent{Type: "text", Text: "x"}},
@@ -184,16 +120,13 @@ func TestResultCache_NoEvictionWhenUnderBudget(t *testing.T) {
 
 func TestResultCache_KeyVariesByTool(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	c := newResultCache(t.TempDir())
 
-	k1, err := c.keyFor("find_unchecked_error", dir, "", map[string]any{"path": dir})
+	k1, err := c.keyFor("find_unchecked_error", dir, "", "", map[string]any{"path": dir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	k2, err := c.keyFor("find_resource_leak", dir, "", map[string]any{"path": dir})
+	k2, err := c.keyFor("find_resource_leak", dir, "", "", map[string]any{"path": dir})
 	if err != nil {
 		t.Fatal(err)
 	}

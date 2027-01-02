@@ -795,6 +795,15 @@ func (s *Server) handleListEquivalences(ctx context.Context, req mcpsdk.CallTool
 // Phase 5: Pattern language handlers
 // --------------------------------------------------------------------------
 
+// gclPaths returns the pattern files run_patterns loads: the one named in the
+// call, or else those the config lists.
+func (s *Server) gclPaths(gclFile, absPath string) []string {
+	if gclFile != "" {
+		return []string{gclFile}
+	}
+	return s.cfg.GCLPatterns(absPath)
+}
+
 func (s *Server) handleRunPatterns(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 	gclFile := stringParam(req, "gcl_file")
 	path := stringParam(req, "path")
@@ -808,17 +817,11 @@ func (s *Server) handleRunPatterns(ctx context.Context, req mcpsdk.CallToolReque
 	defer release()
 
 	// Determine which .gcl files to load.
-	var gclPaths []string
-	if gclFile != "" {
-		gclPaths = []string{gclFile}
-	} else {
-		absPath, err := filepath.Abs(path)
-		if err != nil {
-			absPath = path
-		}
-		gclPaths = s.cfg.GCLPatterns(absPath)
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		absPath = path
 	}
-
+	gclPaths := s.gclPaths(gclFile, absPath)
 	if len(gclPaths) == 0 {
 		return errorResult("No .gcl files specified. Provide gcl_file parameter or configure patterns in .caliper.yaml."), nil
 	}

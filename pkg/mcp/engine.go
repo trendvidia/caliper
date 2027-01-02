@@ -24,7 +24,8 @@ func (s *Server) defaultPath(path string) string {
 	return s.cfg.DefaultPath()
 }
 
-// getEngine returns a cached engine for the given path, creating one on cache miss.
+// getEngine returns a cached engine for the given path, creating one on cache
+// miss or when the source has changed since the cached one was loaded.
 //
 // The returned release function MUST be called (typically via defer) once
 // the caller is done using the engine. The returned mutex is held across
@@ -47,13 +48,29 @@ func (s *Server) getEngineWithProgress(path string, prog *progress) (*analysis.E
 		return nil, noop, fmt.Errorf("resolving path: %w", err)
 	}
 
-	unlock := s.cache.lock(absPath)
-	// From here on, on any error path, unlock() must be called before
-	// returning. On the success path, ownership of unlock transfers to
-	// the caller, who is responsible for calling it once analysis is done.
+	var unlock func()
+	var source string
+	for {
+		var key string
+		key, unlock = s.cache.lock(absPath)
+		// From here on, on any error path, unlock() must be called before
+		// returning. On the success path, ownership of unlock transfers to
+		// the caller, who is responsible for calling it once analysis is done.
 
-	if eng := s.cache.get(absPath); eng != nil {
-		return eng, unlock, nil
+		// Taken before the load, so that an edit made during it is seen by
+		// the next call.
+		source = sourceFingerprint(key)
+		eng, loadedAt := s.cache.get(key)
+		if eng != nil && loadedAt == source {
+			return eng, unlock, nil
+		}
+		s.cache.invalidate(key)
+		if key == absPath {
+			break
+		}
+		// The parent's engine is out of date, or was evicted while we waited.
+		// Start again under absPath's own lock.
+		unlock()
 	}
 
 	if prog != nil {
@@ -75,7 +92,7 @@ func (s *Server) getEngineWithProgress(path string, prog *progress) (*analysis.E
 		prog.send(1, 3, "Packages loaded")
 	}
 
-	s.cache.put(absPath, eng)
+	s.cache.put(absPath, eng, source)
 	return eng, unlock, nil
 }
 

@@ -16,7 +16,7 @@ func TestEngineCache_PutAndGet(t *testing.T) {
 	c := newEngineCache(4)
 
 	// Miss on empty cache.
-	if eng := c.get("/foo"); eng != nil {
+	if eng, _ := c.get("/foo"); eng != nil {
 		t.Error("expected nil on empty cache")
 	}
 
@@ -26,14 +26,14 @@ func TestEngineCache_PutAndGet(t *testing.T) {
 	}
 
 	// Insert a mock engine (use nil since we just test the cache structure).
-	c.put("/foo", (*analysis.Engine)(nil))
+	c.put("/foo", (*analysis.Engine)(nil), "")
 
 	if c.size() != 1 {
 		t.Errorf("expected size 1, got %d", c.size())
 	}
 
 	// Hit on exact path. We stored nil, so getting nil back is correct.
-	_ = c.get("/foo")
+	_, _ = c.get("/foo")
 	hits, _ = c.stats()
 	if hits != 1 {
 		t.Errorf("expected 1 hit, got %d", hits)
@@ -42,34 +42,34 @@ func TestEngineCache_PutAndGet(t *testing.T) {
 
 func TestEngineCache_SubPathMatch(t *testing.T) {
 	c := newEngineCache(4)
-	c.put("/project/root", (*analysis.Engine)(nil))
+	c.put("/project/root", (*analysis.Engine)(nil), "")
 
 	// Sub-path should hit the parent entry.
-	c.get("/project/root/pkg/foo")
-	hits, _ := c.stats()
-	if hits != 1 {
-		t.Errorf("expected sub-path hit, got %d hits", hits)
-	}
-
-	// Non-sub-path should miss.
-	c.get("/other/path")
-	_, misses := c.stats()
-	if misses != 1 {
-		t.Errorf("expected 1 miss for non-sub-path, got %d", misses)
+	c.put("/project", (*analysis.Engine)(nil), "")
+	for path, want := range map[string]string{
+		"/project/root/pkg/foo": "/project/root", // the nearest parent
+		"/project/other":        "/project",
+		"/other/path":           "/other/path",
+	} {
+		key, unlock := c.lock(path)
+		unlock()
+		if key != want {
+			t.Errorf("lock(%q) is the lock of %q, want %q", path, key, want)
+		}
 	}
 }
 
 func TestEngineCache_LRUEviction(t *testing.T) {
 	c := newEngineCache(2)
 
-	c.put("/a", (*analysis.Engine)(nil))
-	c.put("/b", (*analysis.Engine)(nil))
+	c.put("/a", (*analysis.Engine)(nil), "")
+	c.put("/b", (*analysis.Engine)(nil), "")
 	if c.size() != 2 {
 		t.Fatalf("expected size 2, got %d", c.size())
 	}
 
 	// Adding a third should evict /a (LRU).
-	c.put("/c", (*analysis.Engine)(nil))
+	c.put("/c", (*analysis.Engine)(nil), "")
 	if c.size() != 2 {
 		t.Errorf("expected size 2 after eviction, got %d", c.size())
 	}
@@ -85,14 +85,14 @@ func TestEngineCache_LRUEviction(t *testing.T) {
 func TestEngineCache_LRUAccess(t *testing.T) {
 	c := newEngineCache(2)
 
-	c.put("/a", (*analysis.Engine)(nil))
-	c.put("/b", (*analysis.Engine)(nil))
+	c.put("/a", (*analysis.Engine)(nil), "")
+	c.put("/b", (*analysis.Engine)(nil), "")
 
 	// Access /a to make it most recently used.
 	c.get("/a")
 
 	// Now adding /c should evict /b (the LRU), not /a.
-	c.put("/c", (*analysis.Engine)(nil))
+	c.put("/c", (*analysis.Engine)(nil), "")
 
 	// /a should still be cached (hit).
 	c.get("/a")
@@ -104,7 +104,7 @@ func TestEngineCache_LRUAccess(t *testing.T) {
 
 func TestEngineCache_Invalidate(t *testing.T) {
 	c := newEngineCache(4)
-	c.put("/foo", (*analysis.Engine)(nil))
+	c.put("/foo", (*analysis.Engine)(nil), "")
 
 	c.invalidate("/foo")
 
@@ -135,7 +135,7 @@ func TestEngineCache_LockSerializesColdLoad(t *testing.T) {
 	for i := 0; i < goroutines; i++ {
 		go func() {
 			defer wg.Done()
-			unlock := c.lock("/cold/path")
+			_, unlock := c.lock("/cold/path")
 			defer unlock()
 
 			n := atomic.AddInt32(&inFlight, 1)
@@ -165,7 +165,7 @@ func TestEngineCache_LockReusesParentMutex(t *testing.T) {
 	// Sub-path requests must share the parent path's lock so that loads
 	// of /foo and /foo/bar serialize against the same engine creation.
 	c := newEngineCache(4)
-	c.put("/foo", (*analysis.Engine)(nil))
+	c.put("/foo", (*analysis.Engine)(nil), "")
 
 	const goroutines = 8
 	var (
@@ -182,7 +182,7 @@ func TestEngineCache_LockReusesParentMutex(t *testing.T) {
 		}
 		go func(p string) {
 			defer wg.Done()
-			unlock := c.lock(p)
+			_, unlock := c.lock(p)
 			defer unlock()
 
 			n := atomic.AddInt32(&inFlight, 1)

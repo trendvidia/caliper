@@ -29,6 +29,8 @@ type Server struct {
 	// version is the release identifier passed to NewServer. Stamped
 	// into SARIF output so consumers can pin findings to a build.
 	version string
+	// build is the buildID, part of the key of every saved result.
+	build string
 }
 
 // NewServer creates and configures the MCP server with all tools.
@@ -58,6 +60,7 @@ func NewServer(version string) (*Server, error) {
 		results: newResultCache(""), // default $TMPDIR/caliper-cache
 		cfg:     cfg,
 		version: version,
+		build:   buildID(version),
 	}
 
 	s.mcp = mcpserver.NewMCPServer(
@@ -146,10 +149,10 @@ func (d *diagReader) logExit() {
 }
 
 // cachedHandler wraps a read-only tool handler with persistent result
-// caching. The cache key is (toolName, absPath, args, source-fingerprint,
-// config), so cache hits only happen when the same call is made against
-// unchanged source and .caliper.pxf. Apply only to read-only handlers — mutation tools
-// (apply_transform, etc.) must always run.
+// caching. The cache key is (toolName, absPath, args, source fingerprint,
+// caliper build, config), so cache hits only happen when the same build gets
+// the same call against unchanged source and .caliper.pxf. Apply only to
+// read-only handlers — mutation tools (apply_transform, etc.) must always run.
 func (s *Server) cachedHandler(toolName string, fn mcpserver.ToolHandlerFunc) mcpserver.ToolHandlerFunc {
 	return func(ctx context.Context, req mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 		args := req.GetArguments()
@@ -162,9 +165,11 @@ func (s *Server) cachedHandler(toolName string, fn mcpserver.ToolHandlerFunc) mc
 			return fn(ctx, req)
 		}
 
-		key, err := s.results.keyFor(toolName, absPath, s.projectConfig(absPath).Hash()+s.cfg.Hash(), args)
+		source := sourceFingerprint(s.sourcesOf(toolName, absPath, req)...)
+		under := s.build + "\x00" + s.projectConfig(absPath).Hash() + s.cfg.Hash()
+		key, err := s.results.keyFor(toolName, absPath, source, under, args)
 		if err != nil {
-			return fn(ctx, req) // can't fingerprint; proceed without cache
+			return fn(ctx, req) // can't make a key; proceed without cache
 		}
 
 		if cached := s.results.Get(key); cached != nil {
@@ -186,6 +191,20 @@ func (s *Server) cachedHandler(toolName string, fn mcpserver.ToolHandlerFunc) mc
 		}
 		return result, err
 	}
+}
+
+// sourcesOf returns the paths whose contents a call of the tool depends on:
+// the analysis path, and the files that some tools read besides it.
+func (s *Server) sourcesOf(toolName, absPath string, req mcpsdk.CallToolRequest) []string {
+	switch toolName {
+	case explainMatchTool.Name: // loads the file's package, not the path
+		if file, err := filepath.Abs(stringParam(req, "file")); err == nil {
+			return []string{file}
+		}
+	case runPatternsTool.Name:
+		return append([]string{absPath}, s.gclPaths(stringParam(req, "gcl_file"), absPath)...)
+	}
+	return []string{absPath}
 }
 
 // pathFromArgs extracts the analysis-target path from common arg names.
