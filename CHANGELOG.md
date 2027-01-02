@@ -31,6 +31,10 @@ All notable user-visible changes to caliper. Format roughly follows
 - **Setting one `engine` field no longer turns off the others' defaults**
   (#65). With only `build_tags` set, `skip_generated` and `skip_cgo` were
   false, and findings in generated code appeared. Write `false` to get that.
+- **`explain_match` works with a relative `file`** (#68). It always
+  answered `"matched": false`. A file that is not analyzed, or a line on which
+  no code starts, is now an error that says so.
+  `explain_finding` accepts `./code.go`, and `e.go` no longer names `code.go`.
 - **A running MCP server sees edits** (#64). It answered from the code as it
   was at the first call, so a fixed finding stayed and a new bug was missed
   until a restart. Every call now checks the files of the module, and the

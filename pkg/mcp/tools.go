@@ -605,7 +605,7 @@ expected match wasn't found.`,
 			},
 			"line": map[string]any{
 				"type":        "integer",
-				"description": "The line number to examine.",
+				"description": "The line number to examine. It is an error if no code starts on it.",
 			},
 		},
 		Required: []string{"pattern", "file", "line"},
