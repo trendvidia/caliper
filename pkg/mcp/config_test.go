@@ -201,3 +201,59 @@ func TestMCP_ProjectConfig_Engine(t *testing.T) {
 	writeConfig(t, dir, `engine {}`)
 	check("the project's block wins", 0)
 }
+
+// TestMCP_ProjectConfig_Patterns: run_patterns without a gcl_file runs the
+// files the analyzed project lists, or else those the server's config lists,
+// each relative to its config (#70).
+func TestMCP_ProjectConfig_Patterns(t *testing.T) {
+	srv := newTestServer(t, "test")
+	handler := srv.cachedHandler("run_patterns", srv.handleRunPatterns)
+	rule := func(name string) string {
+		return "version = 1\nname = \"t\"\nrules = [{ name = \"" + name + "\" severity = \"warning\" match = \"f.Close()\" message = \"m\" }]\n"
+	}
+	dir := setupMCPProject(t, map[string]string{"code.go": configTestSource})
+	write(t, filepath.Join(dir, "sub", "code.go"), configTestSource)
+	write(t, filepath.Join(dir, "rules", "a.gcl"), rule("project"))
+	boot := t.TempDir()
+	write(t, filepath.Join(boot, "rules", "b.gcl"), rule("server"))
+
+	// check wants each finding to come from the rule, or an error if it is "".
+	check := func(step, path, rule string) {
+		t.Helper()
+		result, err := handler(context.Background(), makeRequest(map[string]any{"path": path}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rule == "" {
+			if !result.IsError {
+				t.Errorf("%s: no error", step)
+			}
+			return
+		}
+		hits, _ := resultJSON(t, result)["hits"].([]any)
+		if len(hits) == 0 {
+			t.Errorf("%s: no findings", step)
+		}
+		for _, hit := range hits {
+			if got := hit.(map[string]any)["rule"]; got != rule {
+				t.Errorf("%s: ran rule %v, want %s", step, got, rule)
+			}
+		}
+	}
+
+	check("no config", dir, "")
+	writeConfig(t, dir, `patterns = ["rules/*.gcl"]`)
+	check("project's list", dir, "project")
+	check("project's list, on a subdirectory", filepath.Join(dir, "sub"), "project")
+
+	writeConfig(t, boot, `patterns = ["rules/*.gcl"]`)
+	var err error
+	if srv.cfg, err = config.Load(boot); err != nil {
+		t.Fatal(err)
+	}
+	check("both", dir, "project")
+	writeConfig(t, dir, `patterns = ["none/*.gcl"]`)
+	check("the project's list names no file", dir, "")
+	writeConfig(t, dir, "")
+	check("server's list", dir, "server")
+}

@@ -941,8 +941,8 @@ and rules that compose them. Rules can:
   - Detect absence of a pattern within a scope (e.g., Open() without Close())
   - Check that a pattern appears within the same scope as another
 
-GCL files can be specified directly by path or auto-discovered from
-.caliper.yaml (patterns: [...]).
+GCL files can be specified directly by path or listed in the analyzed
+project's .caliper.pxf (patterns = [...]), relative to that file.
 
 USE THIS TOOL WHEN: you want to run pre-defined pattern rules from a .gcl
 file, check a codebase against a reusable rule set, or apply custom
@@ -952,7 +952,7 @@ organization-specific code policies.`,
 		Properties: map[string]any{
 			"gcl_file": map[string]any{
 				"type":        "string",
-				"description": "Path to a .gcl file. If omitted, runs all .gcl files from .caliper.yaml patterns list.",
+				"description": "Path to a .gcl file. If omitted, runs the .gcl files that patterns lists in the project's .caliper.pxf.",
 			},
 			"path": map[string]any{
 				"type":        "string",

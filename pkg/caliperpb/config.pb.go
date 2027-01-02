@@ -36,7 +36,8 @@ type Config struct {
 	Engine *EngineConfig `protobuf:"bytes,3,opt,name=engine,proto3" json:"engine,omitempty"`
 	// Defaults sets default parameter values for tool calls.
 	Defaults *DefaultsConfig `protobuf:"bytes,4,opt,name=defaults,proto3" json:"defaults,omitempty"`
-	// Patterns lists paths to .gcl pattern files. Supports globs.
+	// Patterns lists paths to .gcl pattern files, relative to this config.
+	// Supports globs.
 	Patterns []string `protobuf:"bytes,5,rep,name=patterns,proto3" json:"patterns,omitempty"`
 	// Infallible extends find_unchecked_error's allowlist with project-local
 	// APIs whose error returns are known not to occur in practice.
