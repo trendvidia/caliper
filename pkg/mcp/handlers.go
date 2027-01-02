@@ -458,7 +458,8 @@ func (s *Server) handleCheckPathProperty(ctx context.Context, req mcpsdk.CallToo
 		case "always_after":
 			// from_pattern must always be followed by target_pattern on all paths.
 			for _, block := range g.Blocks {
-				if !blockMatchesPattern(block, fromPred) {
+				from := matchInBlock(block, fromPred)
+				if from == nil {
 					continue
 				}
 				violations := cfg.Reachable(g, block, targetPred, cfg.AllPaths)
@@ -470,7 +471,7 @@ func (s *Server) handleCheckPathProperty(ctx context.Context, req mcpsdk.CallToo
 							"'%s' not always followed by '%s' in %s",
 							fromPattern, targetPattern, fc.Func.Name.Name,
 						),
-						Location: engine.LocationOf(block.Pos),
+						Location: engine.LocationOf(from.Pos()),
 						Path:     v.Path,
 					})
 				}

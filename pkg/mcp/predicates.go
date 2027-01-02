@@ -27,26 +27,27 @@ func patternPredicate(pat *patterns.Pattern, info *types.Info) cfg.NodePredicate
 }
 
 // blockMatchesPattern reports whether any node in block satisfies pred.
+func blockMatchesPattern(block *cfg.Block, pred cfg.NodePredicate) bool {
+	return matchInBlock(block, pred) != nil
+}
+
+// matchInBlock returns the first node in block that satisfies pred, or nil.
 // Walks each top-level Node with ast.Inspect so the predicate can fire
 // on nested expressions.
-func blockMatchesPattern(block *cfg.Block, pred cfg.NodePredicate) bool {
+func matchInBlock(block *cfg.Block, pred cfg.NodePredicate) ast.Node {
+	var match ast.Node
 	for _, n := range block.Nodes {
-		matched := false
 		ast.Inspect(n, func(child ast.Node) bool {
-			if child == nil || matched {
-				return false
+			if child != nil && match == nil && pred(block, child) {
+				match = child
 			}
-			if pred(block, child) {
-				matched = true
-				return false
-			}
-			return true
+			return match == nil
 		})
-		if matched {
-			return true
+		if match != nil {
+			break
 		}
 	}
-	return false
+	return match
 }
 
 // matchesTypeName reports whether an AST type expression refers to a type
